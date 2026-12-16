@@ -33,6 +33,8 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
     Papa.parse<ImportRow>(file, {
       header: true,
       skipEmptyLines: true,
+      // "Business Name" or "business name" reads the same as business_name.
+      transformHeader: (h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""),
       complete: (results) => {
         startTransition(async () => {
           const batchLabel = `Imported ${new Date().toLocaleDateString()}`;

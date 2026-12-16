@@ -19,6 +19,44 @@ export interface ImportRow {
   priority?: string;
   source?: string;
   notes?: string;
+  /** Best time to call, in the business's local time: "14:00" or "2:00 PM". */
+  slow_start?: string;
+  slow_end?: string;
+  /** Days it applies: "Mon,Tue,Wed,Thu", "Mon-Thu" or "Weekdays". */
+  slow_days?: string;
+}
+
+const DAY_INDEX: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+/** "14:00", "2 PM", "2:30pm" → "14:00"; anything else → null. */
+function parseTime(v: unknown): string | null {
+  const m = String(v ?? "").trim().toLowerCase().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (m[3]) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (m[3] === "pm" ? 12 : 0);
+  }
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+
+/** "Mon,Tue,Thu", "Mon-Thu", "Weekdays", "Every day" → [1,2,4] etc.; nothing readable → null. */
+function parseDays(v: unknown): number[] | null {
+  const text = String(v ?? "").trim().toLowerCase();
+  if (!text) return null;
+  if (/every ?day|daily|all/.test(text)) return [0, 1, 2, 3, 4, 5, 6];
+  if (/weekdays?/.test(text)) return [1, 2, 3, 4, 5];
+  if (/weekends?/.test(text)) return [0, 6];
+  const days = new Set<number>();
+  for (const part of text.split(/[,;/ ]+/).filter(Boolean)) {
+    const [a, b] = part.split(/[-–]/).map((x) => DAY_INDEX[x.slice(0, 3)]);
+    if (a === undefined) continue;
+    if (b === undefined) days.add(a);
+    else for (let d = a; ; d = (d + 1) % 7) { days.add(d); if (d === b) break; }
+  }
+  return days.size ? [...days].sort((x, y) => x - y) : null;
 }
 
 export interface ImportLeadsResult extends ActionResult {
@@ -98,6 +136,11 @@ export async function importLeadsAction(rows: ImportRow[], batchLabel: string): 
     }
 
     const state = clip(row.state, 40);
+    // Best time to call from the file; kept only when all three parts make sense, else the default by type applies.
+    const slowStart = parseTime(row.slow_start);
+    const slowEnd = parseTime(row.slow_end);
+    const slowDays = parseDays(row.slow_days);
+    const slow = slowStart && slowEnd && slowDays && slowStart < slowEnd ? { slow_start: slowStart, slow_end: slowEnd, slow_days: slowDays } : {};
     const priority = (clip(row.priority, 10) || "").toLowerCase();
     toInsert.push({
       business_name: name,
@@ -115,6 +158,7 @@ export async function importLeadsAction(rows: ImportRow[], batchLabel: string): 
       notes: clip(row.notes, 4000),
       status: "new_lead" as const,
       imported_batch: label,
+      ...slow,
     });
 
     if (normalizedPhone) existingPhones.add(normalizedPhone);
