@@ -1,11 +1,15 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Phone, Globe, MapPin, User, Calendar, Plus, ChevronDown, RotateCcw } from "lucide-react";
+import { Phone, Globe, MapPin, User, Calendar, Plus, ChevronDown, RotateCcw, Clock } from "lucide-react";
 import type { DbBusiness, DbActivityLog, PipelineStatus } from "@/lib/database/types";
 import { PIPELINE_LABELS } from "@/lib/database/types";
 import { logCallAction, addNoteAction, scheduleFollowupAction, changeStatusAction, startTrialAction } from "@/app/actions/business-updates";
-import { markFirstMonthCompleteAction, markSecondMonthCompleteAction } from "@/app/actions/commissions";
+import { markFirstMonthCompleteAction, markSecondMonthCompleteAction, markPayingCustomerAction } from "@/app/actions/commissions";
+import { SALESPERSON_STATUSES } from "@/lib/pipeline";
+import { CallButton } from "@/components/sales/call-button";
+import { SlowTimeCard } from "@/components/leads/slow-time-card";
+import type { SlowWindow, SlowStatus } from "@/lib/slowTimes";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,12 +32,14 @@ const NEGATIVE_STATUSES: PipelineStatus[] = ["not_interested", "bad_fit", "cance
 const CUSTOMER_STAGE: PipelineStatus[] = ["paying_customer", "commission_1_pending", "commission_1_paid", "commission_2_pending", "commission_2_paid", "completed"];
 
 function addDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr + "T00:00:00");
-  d.setDate(d.getDate() + days);
+  const d = new Date(dateStr + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
-export function BusinessDetailClient({ business, activity, isAdmin }: { business: DbBusiness; activity: DbActivityLog[]; isAdmin: boolean }) {
+export interface CallSummary { id: string; status: string; duration_seconds: number | null; created_at: string }
+
+export function BusinessDetailClient({ business, activity, isAdmin, calls = [], slowWindow, slowNow }: { business: DbBusiness; activity: DbActivityLog[]; isAdmin: boolean; calls?: CallSummary[]; slowWindow: SlowWindow; slowNow: SlowStatus }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [note, setNote] = useState("");
@@ -41,6 +47,7 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
   const [status, setStatus] = useState<PipelineStatus>(business.status);
   const [busy, setBusy] = useState(false);
   const [showManualStatus, setShowManualStatus] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const [followupDate, setFollowupDate] = useState(business.next_followup || "");
   const [followupNote, setFollowupNote] = useState("");
@@ -50,32 +57,39 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
 
   function refresh() { router.refresh(); }
 
+  /** Runs an action, shows its error if it fails, refreshes the page either way. */
+  async function run(action: () => Promise<{ success: boolean; error?: string }>): Promise<boolean> {
+    setError(null);
+    const r = await action();
+    if (!r.success) setError(r.error || "That didn't save. Try again.");
+    return r.success;
+  }
+
   function handleLogCall() {
     setBusy(true);
-    startTransition(async () => { await logCallAction(business.id, callNote); setCallNote(""); setBusy(false); refresh(); });
+    startTransition(async () => { if (await run(() => logCallAction(business.id, callNote))) setCallNote(""); setBusy(false); refresh(); });
   }
   function handleAddNote() {
     if (!note.trim()) return;
     setBusy(true);
-    startTransition(async () => { await addNoteAction(business.id, note); setNote(""); setBusy(false); refresh(); });
+    startTransition(async () => { if (await run(() => addNoteAction(business.id, note))) setNote(""); setBusy(false); refresh(); });
   }
   function handleScheduleFollowup() {
     if (!followupDate) return;
     setBusy(true);
-    startTransition(async () => { await scheduleFollowupAction(business.id, followupDate, followupNote); setFollowupNote(""); setBusy(false); refresh(); });
+    startTransition(async () => { if (await run(() => scheduleFollowupAction(business.id, followupDate, followupNote))) setFollowupNote(""); setBusy(false); refresh(); });
   }
   function handleChangeStatus(newStatus: PipelineStatus) {
+    const before = status;
     setStatus(newStatus);
-    startTransition(async () => { await changeStatusAction(business.id, newStatus); refresh(); });
+    startTransition(async () => { if (!(await run(() => changeStatusAction(business.id, newStatus)))) setStatus(before); refresh(); });
   }
   function handleScheduleDemo() {
     if (!demoDate) return;
     setBusy(true);
     const demoNote = `Demo scheduled for ${demoDate}${demoTime ? ` at ${demoTime}` : ""}`;
     startTransition(async () => {
-      await scheduleFollowupAction(business.id, demoDate, demoNote);
-      await changeStatusAction(business.id, "demo");
-      setStatus("demo");
+      if ((await run(() => scheduleFollowupAction(business.id, demoDate, demoNote))) && (await run(() => changeStatusAction(business.id, "demo")))) setStatus("demo");
       setDemoDate(""); setDemoTime("");
       setBusy(false);
       refresh();
@@ -83,21 +97,24 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
   }
   function handleStartTrialNow() {
     setBusy(true);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Detroit" }).format(new Date());
     startTransition(async () => {
-      await startTrialAction(business.id, today, addDays(today, 7));
-      setStatus("trial");
+      if (await run(() => startTrialAction(business.id, today, addDays(today, 7)))) setStatus("trial");
       setBusy(false);
       refresh();
     });
   }
   function handleMarkFirstMonth() {
     setBusy(true);
-    startTransition(async () => { await markFirstMonthCompleteAction(business.id); setBusy(false); refresh(); });
+    startTransition(async () => { await run(() => markFirstMonthCompleteAction(business.id)); setBusy(false); refresh(); });
   }
   function handleMarkSecondMonth() {
     setBusy(true);
-    startTransition(async () => { await markSecondMonthCompleteAction(business.id); setBusy(false); refresh(); });
+    startTransition(async () => { await run(() => markSecondMonthCompleteAction(business.id)); setBusy(false); refresh(); });
+  }
+  function handleMarkPaying() {
+    setBusy(true);
+    startTransition(async () => { if (await run(() => markPayingCustomerAction(business.id))) setStatus("paying_customer"); setBusy(false); refresh(); });
   }
 
   const isNegative = NEGATIVE_STATUSES.includes(status);
@@ -115,10 +132,17 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
             {business.contact_name && <span className="flex items-center gap-1.5"><User className="h-3.5 w-3.5" /> {business.contact_name}</span>}
           </div>
         </div>
-        <StatusBadge status={business.status} />
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <StatusBadge status={business.status} />
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium ${slowNow.slowNow ? "bg-success-soft text-success" : "bg-paper text-text-muted"}`} data-testid="slow-chip">
+            <Clock className="h-3.5 w-3.5" /> {slowNow.slowNow ? slowNow.label : `Best time: ${slowNow.label}`}
+          </span>
+        </div>
       </div>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+      {error && <div className="mt-4 rounded-lg border border-danger/20 bg-danger-soft px-3.5 py-2.5 text-[12.5px] text-danger" role="alert" data-testid="action-error">{error}</div>}
+
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] [&>*]:min-w-0">
         <div className="space-y-4">
           <Card>
             <CardHeader><CardTitle>Pipeline status</CardTitle></CardHeader>
@@ -132,7 +156,7 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
                       <div key={stage.label} className="flex flex-1 items-center last:flex-none">
                         <div className="flex flex-col items-center gap-1.5">
                           <div className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold ${reached ? "bg-brand text-white" : "bg-border-soft text-text-faint"}`}>{i + 1}</div>
-                          <span className={`whitespace-nowrap text-[10.5px] ${reached ? "font-medium text-text" : "text-text-faint"}`}>{stage.label}</span>
+                          <span className={`whitespace-nowrap text-[10.5px] ${i === currentIndex ? "" : "hidden sm:inline"} ${reached ? "font-medium text-text" : "text-text-faint"}`}>{stage.label}</span>
                         </div>
                         {i < STEPPER_STAGES.length - 1 && <div className={`mx-1 h-0.5 flex-1 ${i < currentIndex ? "bg-brand" : "bg-border-soft"}`} />}
                       </div>
@@ -169,7 +193,9 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
                 </div>
               ) : status === "trial" ? (
                 <div className="rounded-lg border border-brand/20 bg-brand-soft px-3.5 py-3 text-[13px] text-brand-dark">
-                  On their free trial{business.trial_end ? ` — ends ${formatDate(business.trial_end)}` : ""}. Once they've paid for real, mark their first month complete below.
+                  On their free trial{business.trial_end ? ` — ends ${formatDate(business.trial_end)}` : ""}.{" "}
+                  {isAdmin ? "Once they pay, mark them as a paying customer. That's the sale that counts toward the salesperson's rank." : "Your admin marks them as a paying customer once they pay."}
+                  {isAdmin && <div className="mt-2.5"><Button size="sm" variant="brand" onClick={handleMarkPaying} disabled={busy} data-testid="mark-paying">They paid: mark as paying customer</Button></div>}
                 </div>
               ) : isCustomerStage ? (
                 <div className="rounded-lg border border-success/20 bg-success-soft px-3.5 py-3 text-[13px] text-success">
@@ -177,20 +203,34 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
                 </div>
               ) : null}
 
-              <button onClick={() => setShowManualStatus((v) => !v)} className="mt-4 flex items-center gap-1 text-[11.5px] font-medium text-text-faint hover:text-text-muted">
+              {(isAdmin || SALESPERSON_STATUSES.includes(status)) && <button onClick={() => setShowManualStatus((v) => !v)} className="mt-4 flex items-center gap-1 text-[11.5px] font-medium text-text-faint hover:text-text-muted">
                 <ChevronDown className={`h-3 w-3 transition-transform ${showManualStatus ? "rotate-180" : ""}`} /> Change status manually
-              </button>
+              </button>}
               {showManualStatus && (
                 <select value={status} onChange={(e) => handleChangeStatus(e.target.value as PipelineStatus)} className="mt-2 h-9 w-full rounded-lg border border-border bg-card px-3 text-[13px]">
-                  {Object.entries(PIPELINE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  {Object.entries(PIPELINE_LABELS)
+                    .filter(([k]) => isAdmin || SALESPERSON_STATUSES.includes(k as PipelineStatus) || k === status)
+                    .map(([k, v]) => <option key={k} value={k} disabled={!isAdmin && !SALESPERSON_STATUSES.includes(k as PipelineStatus)}>{v}</option>)}
                 </select>
               )}
             </CardContent>
           </Card>
 
           <Card>
-            <CardHeader><CardTitle>Log a call</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Calls</CardTitle></CardHeader>
             <CardContent className="space-y-2">
+              {!isAdmin && business.phone && <div className="mb-3"><CallButton businessId={business.id} /></div>}
+              {calls.length > 0 && (
+                <div className="mb-3 space-y-1 text-[12px] text-text-muted" data-testid="recent-calls">
+                  {calls.slice(0, 5).map((c) => (
+                    <div key={c.id} className="flex justify-between gap-3">
+                      <span>{formatDateTime(c.created_at)}</span>
+                      <span>{c.status.replace("-", " ")}{c.duration_seconds ? ` · ${Math.floor(c.duration_seconds / 60)}m ${c.duration_seconds % 60}s` : ""}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <Label>Called from your own phone? Log it here.</Label>
               <Textarea rows={2} placeholder="What happened on the call?" value={callNote} onChange={(e) => setCallNote(e.target.value)} />
               <Button size="sm" variant="outline" onClick={handleLogCall} disabled={busy}><Phone className="h-3.5 w-3.5" /> Log call ({business.call_attempts} so far)</Button>
             </CardContent>
@@ -232,7 +272,8 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
           )}
         </div>
 
-        <div>
+        <div className="space-y-4">
+          <SlowTimeCard businessId={business.id} window={slowWindow} industry={business.industry} />
           <Card>
             <CardHeader><CardTitle>Activity</CardTitle></CardHeader>
             <CardContent className="space-y-3">
@@ -248,7 +289,7 @@ export function BusinessDetailClient({ business, activity, isAdmin }: { business
           </Card>
 
           {business.notes && (
-            <Card className="mt-4"><CardHeader><CardTitle>Original notes</CardTitle></CardHeader><CardContent><p className="text-[13px] text-text">{business.notes}</p></CardContent></Card>
+            <Card><CardHeader><CardTitle>Original notes</CardTitle></CardHeader><CardContent><p className="text-[13px] text-text">{business.notes}</p></CardContent></Card>
           )}
         </div>
       </div>

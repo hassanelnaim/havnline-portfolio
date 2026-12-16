@@ -1,18 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
 import { normalizePhone } from "@/lib/format";
+import { timezoneForState } from "@/lib/slowTimes";
 import type { ActionResult } from "./salespeople";
-
-async function requireAdmin(): Promise<void> {
-  const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not authenticated.");
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (profile?.role !== "admin") throw new Error("Only admins can do this.");
-}
 
 export interface ImportRow {
   business_name: string;
@@ -25,113 +18,164 @@ export interface ImportRow {
   contact_name?: string;
   priority?: string;
   source?: string;
+  notes?: string;
 }
 
 export interface ImportLeadsResult extends ActionResult {
   imported?: number;
   skippedDuplicates?: number;
+  skippedBlank?: number;
 }
 
-/**
- * Imports a batch of leads with real duplicate detection: a row is
- * considered a duplicate of an existing business if its normalized
- * phone number matches, OR (when no phone is given) its business name
- * and city both match — this directly implements the spec's
- * requirement that re-importing the same list (e.g. "ABC Dental"
- * appearing again in week 3) never creates a second copy.
- */
-export async function importLeadsAction(rows: ImportRow[], batchLabel: string): Promise<ImportLeadsResult> {
+const MAX_IMPORT_ROWS = 5000;
+const PAGE = 1000;
+
+async function guard(): Promise<ActionResult | null> {
   try {
     await requireAdmin();
+    return null;
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
+    return { success: false, error: errorMessage(err, "Not authorized.") };
   }
+}
+
+const clip = (v: unknown, n = 300): string | null => {
+  const s = typeof v === "string" ? v.trim() : "";
+  return s ? s.slice(0, n) : null;
+};
+
+/**
+ * Imports a batch of leads with duplicate detection: a row is a
+ * duplicate of an existing business if its phone number matches
+ * (ignoring formatting and a leading 1), or, when it has no phone, its
+ * name and city both match. Re-importing the same list never creates a
+ * second copy.
+ */
+export async function importLeadsAction(rows: ImportRow[], batchLabel: string): Promise<ImportLeadsResult> {
+  const denied = await guard();
+  if (denied) return denied;
+  if (!Array.isArray(rows)) return { success: false, error: "That file couldn't be read." };
+  if (rows.length > MAX_IMPORT_ROWS) return { success: false, error: `That file has ${rows.length} rows. Import at most ${MAX_IMPORT_ROWS} at a time.` };
 
   const admin = createAdminClient();
 
-  const { data: existing } = await admin.from("businesses").select("id, normalized_phone, business_name, city");
-  const existingPhones = new Set((existing || []).map((b) => b.normalized_phone).filter(Boolean));
-  const existingNameCity = new Set((existing || []).map((b) => `${b.business_name.toLowerCase().trim()}|${(b.city || "").toLowerCase().trim()}`));
+  // Every existing business, a page at a time: the database hands back
+  // at most 1,000 rows per request, so a single read would miss
+  // duplicates once there are more than that.
+  const existingPhones = new Set<string>();
+  const existingNameCity = new Set<string>();
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await admin.from("businesses").select("normalized_phone, phone, business_name, city").order("id").range(from, from + PAGE - 1);
+    if (error) return { success: false, error: error.message };
+    for (const b of data || []) {
+      const p = b.normalized_phone ? normalizePhone(b.normalized_phone) : b.phone ? normalizePhone(b.phone) : "";
+      if (p) existingPhones.add(p);
+      existingNameCity.add(`${(b.business_name || "").toLowerCase().trim()}|${(b.city || "").toLowerCase().trim()}`);
+    }
+    if (!data || data.length < PAGE) break;
+  }
 
-  let imported = 0;
   let skipped = 0;
+  let blank = 0;
   const toInsert = [];
+  const label = clip(batchLabel, 80);
 
   for (const row of rows) {
-    if (!row.business_name?.trim()) continue;
+    const name = clip(row?.business_name, 200);
+    if (!name) {
+      blank++;
+      continue;
+    }
+    const phone = clip(row.phone, 40);
+    const normalizedPhone = phone ? normalizePhone(phone) || null : null;
+    const city = clip(row.city, 120);
+    const nameKey = `${name.toLowerCase()}|${(city || "").toLowerCase()}`;
 
-    const normalizedPhone = row.phone ? normalizePhone(row.phone) : null;
-    const nameKey = `${row.business_name.toLowerCase().trim()}|${(row.city || "").toLowerCase().trim()}`;
-
-    const isDuplicate = (normalizedPhone && existingPhones.has(normalizedPhone)) || existingNameCity.has(nameKey);
-
+    const isDuplicate = (normalizedPhone && existingPhones.has(normalizedPhone)) || (!normalizedPhone && existingNameCity.has(nameKey));
     if (isDuplicate) {
       skipped++;
       continue;
     }
 
+    const state = clip(row.state, 40);
+    const priority = (clip(row.priority, 10) || "").toLowerCase();
     toInsert.push({
-      business_name: row.business_name,
-      phone: row.phone || null,
+      business_name: name,
+      phone,
       normalized_phone: normalizedPhone,
-      website: row.website || null,
-      address: row.address || null,
-      city: row.city || null,
-      state: row.state || null,
-      industry: row.industry || null,
-      contact_name: row.contact_name || null,
-      priority: row.priority && ["low", "normal", "high"].includes(row.priority) ? row.priority : "normal",
-      source: row.source || null,
+      website: clip(row.website, 300),
+      address: clip(row.address, 300),
+      city,
+      state,
+      timezone: timezoneForState(state),
+      industry: clip(row.industry, 120),
+      contact_name: clip(row.contact_name, 120),
+      priority: ["low", "normal", "high"].includes(priority) ? priority : "normal",
+      source: clip(row.source, 120),
+      notes: clip(row.notes, 4000),
       status: "new_lead" as const,
-      imported_batch: batchLabel,
+      imported_batch: label,
     });
 
     if (normalizedPhone) existingPhones.add(normalizedPhone);
     existingNameCity.add(nameKey);
   }
 
-  if (toInsert.length > 0) {
-    const { error } = await admin.from("businesses").insert(toInsert);
-    if (error) return { success: false, error: error.message };
-    imported = toInsert.length;
+  for (let i = 0; i < toInsert.length; i += 500) {
+    const { error } = await admin.from("businesses").insert(toInsert.slice(i, i + 500));
+    if (error) return { success: false, error: `Imported ${i} before an error: ${error.message}` };
   }
 
   revalidatePath("/admin/leads");
-  return { success: true, imported, skippedDuplicates: skipped };
+  revalidatePath("/admin");
+  return { success: true, imported: toInsert.length, skippedDuplicates: skipped, skippedBlank: blank };
 }
 
-export async function assignLeadsAction(businessIds: string[], salespersonId: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
+/** Assigns leads to an active salesperson, or unassigns them (salespersonId = null). */
+export async function assignLeadsAction(businessIds: string[], salespersonId: string | null): Promise<ActionResult> {
+  const denied = await guard();
+  if (denied) return denied;
+  const ids = (Array.isArray(businessIds) ? businessIds : []).filter(isUuid);
+  if (ids.length === 0) return { success: false, error: "No leads selected." };
 
   const admin = createAdminClient();
-  const { error } = await admin.from("businesses").update({ assigned_to: salespersonId }).in("id", businessIds);
-  if (error) return { success: false, error: error.message };
+  if (salespersonId !== null) {
+    if (!isUuid(salespersonId)) return { success: false, error: "Pick a salesperson." };
+    const { data: person } = await admin.from("profiles").select("role, is_active").eq("id", salespersonId).maybeSingle();
+    if (person?.role !== "salesperson") return { success: false, error: "Salesperson not found." };
+    if (!person.is_active) return { success: false, error: "That salesperson is deactivated. Reactivate them first." };
+  }
+
+  for (let i = 0; i < ids.length; i += 500) {
+    const { error } = await admin.from("businesses").update({ assigned_to: salespersonId }).in("id", ids.slice(i, i + 500));
+    if (error) return { success: false, error: error.message };
+  }
 
   revalidatePath("/admin/leads");
+  revalidatePath("/admin");
   return { success: true };
 }
 
 /**
- * Real deletion, not a status change — cascading deletes on the
- * schema (businesses → activity_log, businesses → commissions) mean
- * everything tied to these leads is cleaned up automatically, with
- * no orphaned records left behind.
+ * Permanent deletion. Activity and calls go with the business. A
+ * business with commissions can't be deleted: that would erase what a
+ * salesperson was owed or paid. Mark it Cancelled instead.
  */
 export async function deleteLeadsAction(businessIds: string[]): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
-
-  if (businessIds.length === 0) return { success: false, error: "No leads selected." };
+  const denied = await guard();
+  if (denied) return denied;
+  const ids = (Array.isArray(businessIds) ? businessIds : []).filter(isUuid);
+  if (ids.length === 0) return { success: false, error: "No leads selected." };
 
   const admin = createAdminClient();
-  const { error } = await admin.from("businesses").delete().in("id", businessIds);
+  const { data: withCommissions, error: checkError } = await admin.from("commissions").select("business_id").in("business_id", ids).limit(1000);
+  if (checkError) return { success: false, error: checkError.message };
+  if (withCommissions && withCommissions.length) {
+    const n = new Set(withCommissions.map((c) => c.business_id)).size;
+    return { success: false, error: `${n} of these ${n === 1 ? "has" : "have"} commission records, so ${n === 1 ? "it" : "they"} can't be deleted. Unselect ${n === 1 ? "it" : "them"}, or mark ${n === 1 ? "it" : "them"} Cancelled instead.` };
+  }
+
+  const { error } = await admin.from("businesses").delete().in("id", ids);
   if (error) return { success: false, error: error.message };
 
   revalidatePath("/admin/leads");

@@ -12,6 +12,8 @@ export interface DbProfile {
   phone: string | null;
   is_active: boolean;
   current_promotion_id: UUID | null;
+  twilio_phone_number: string | null;
+  twilio_phone_sid: string | null;
   created_at: ISODateTime;
 }
 
@@ -48,6 +50,10 @@ export interface DbBusiness {
   second_month_completed_at: ISODate | null;
   cancelled_at: ISODate | null;
   imported_batch: string | null;
+  slow_start: string | null;
+  slow_end: string | null;
+  slow_days: number[] | null;
+  timezone: string | null;
   created_at: ISODateTime;
   updated_at: ISODateTime;
 }
@@ -72,6 +78,24 @@ export interface DbCommission {
   status: "pending" | "paid";
   eligible_date: ISODate | null;
   paid_date: ISODate | null;
+  created_at: ISODateTime;
+}
+
+export type CallStatus = "queued" | "ringing" | "in-progress" | "completed" | "no-answer" | "busy" | "failed" | "canceled";
+export type TranscriptStatus = "not_started" | "processing" | "completed" | "failed";
+
+export interface DbCall {
+  id: UUID;
+  business_id: UUID;
+  salesperson_id: UUID;
+  twilio_call_sid: string | null;
+  status: CallStatus;
+  duration_seconds: number | null;
+  recording_sid: string | null;
+  recording_url: string | null;
+  transcript_sid: string | null;
+  transcript_status: TranscriptStatus;
+  transcript_text: string | null;
   created_at: ISODateTime;
 }
 

@@ -1,8 +1,10 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
+import { toE164 } from "@/lib/format";
 
 export interface ActionResult {
   success: boolean;
@@ -10,53 +12,48 @@ export interface ActionResult {
   tempPassword?: string;
 }
 
-async function requireAdmin(): Promise<void> {
-  const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not authenticated.");
+/** A temporary password nobody can guess: 12 random characters, plus a digit and a symbol for Supabase's password rules. */
+function temporaryPassword(): string {
+  const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let out = "";
+  for (const b of randomBytes(12)) out += alphabet[b % alphabet.length];
+  return out + "-7a";
+}
 
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (profile?.role !== "admin") throw new Error("Only admins can do this.");
+async function guard(): Promise<ActionResult | null> {
+  try {
+    await requireAdmin();
+    return null;
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Not authorized.") };
+  }
 }
 
 /**
  * Admins create salesperson accounts directly — no public signup for
- * this internal tool. Generates a random temporary password the admin
- * shares with the new salesperson, who should change it on first login.
+ * this internal tool. The temporary password is shown once, for the
+ * admin to pass on.
  */
 export async function createSalespersonAction(input: { fullName: string; email: string; phone: string }): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
+  const denied = await guard();
+  if (denied) return denied;
 
-  if (!input.fullName.trim() || !input.email.trim()) {
-    return { success: false, error: "Name and email are required." };
-  }
+  const email = (input.email || "").trim().toLowerCase();
+  const fullName = (input.fullName || "").trim().slice(0, 120);
+  if (!fullName || !email) return { success: false, error: "Name and email are required." };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { success: false, error: "That email doesn't look right." };
+  const phone = toE164(input.phone);
+  if ((input.phone || "").trim() && !phone) return { success: false, error: "Enter a 10-digit US phone number (their own cell, used for click-to-call)." };
 
-  const tempPassword = Math.random().toString(36).slice(2, 10) + "A1!";
-
+  const tempPassword = temporaryPassword();
   const admin = createAdminClient();
-  const { data: authUser, error: authError } = await admin.auth.admin.createUser({
-    email: input.email,
-    password: tempPassword,
-    email_confirm: true,
-  });
+  const { data: authUser, error: authError } = await admin.auth.admin.createUser({ email, password: tempPassword, email_confirm: true });
+  if (authError || !authUser.user) return { success: false, error: authError?.message || "Could not create account." };
 
-  if (authError || !authUser.user) {
-    return { success: false, error: authError?.message || "Could not create account." };
-  }
-
-  const { error: profileError } = await admin.from("profiles").insert({
-    id: authUser.user.id,
-    email: input.email,
-    full_name: input.fullName,
-    role: "salesperson",
-    phone: input.phone || null,
-  });
-
+  const { error: profileError } = await admin.from("profiles").insert({ id: authUser.user.id, email, full_name: fullName, role: "salesperson", phone });
   if (profileError) {
+    // Don't leave a login behind with no profile.
+    await admin.auth.admin.deleteUser(authUser.user.id).catch(() => {});
     return { success: false, error: profileError.message };
   }
 
@@ -64,72 +61,63 @@ export async function createSalespersonAction(input: { fullName: string; email: 
   return { success: true, tempPassword };
 }
 
-export async function deactivateSalespersonAction(id: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
+async function setActive(id: string, isActive: boolean): Promise<ActionResult> {
+  const denied = await guard();
+  if (denied) return denied;
+  if (!isUuid(id)) return { success: false, error: "Salesperson not found." };
 
   const admin = createAdminClient();
-  const { error } = await admin.from("profiles").update({ is_active: false }).eq("id", id);
+  const { data, error } = await admin.from("profiles").update({ is_active: isActive }).eq("id", id).eq("role", "salesperson").select("id");
   if (error) return { success: false, error: error.message };
+  if (!data?.length) return { success: false, error: "Salesperson not found." };
 
+  // A deactivated user's next page load or action is refused (lib/auth/guards.ts,
+  // the layouts and the database rules all check is_active).
   revalidatePath("/admin/salespeople");
   return { success: true };
+}
+
+/** Deactivated salespeople can't log in, see leads, or start calls. Their history and commissions stay. */
+export async function deactivateSalespersonAction(id: string): Promise<ActionResult> {
+  return setActive(id, false);
 }
 
 export async function reactivateSalespersonAction(id: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
-
-  const admin = createAdminClient();
-  const { error } = await admin.from("profiles").update({ is_active: true }).eq("id", id);
-  if (error) return { success: false, error: error.message };
-
-  revalidatePath("/admin/salespeople");
-  return { success: true };
+  return setActive(id, true);
 }
 
-/** Updates a salesperson's own profile details — name and phone. Their email/login itself isn't changed here (that's a separate, more sensitive action). */
+/** Name and phone. Their login email isn't changed here. */
 export async function updateSalespersonAction(id: string, input: { fullName: string; phone: string }): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
+  const denied = await guard();
+  if (denied) return denied;
+  if (!isUuid(id)) return { success: false, error: "Salesperson not found." };
 
-  if (!input.fullName.trim()) return { success: false, error: "Name is required." };
+  const fullName = (input.fullName || "").trim().slice(0, 120);
+  if (!fullName) return { success: false, error: "Name is required." };
+  const phone = toE164(input.phone);
+  if ((input.phone || "").trim() && !phone) return { success: false, error: "Enter a 10-digit US phone number." };
 
   const admin = createAdminClient();
-  const { error } = await admin.from("profiles").update({ full_name: input.fullName, phone: input.phone || null }).eq("id", id);
+  const { data, error } = await admin.from("profiles").update({ full_name: fullName, phone }).eq("id", id).eq("role", "salesperson").select("id");
   if (error) return { success: false, error: error.message };
+  if (!data?.length) return { success: false, error: "Salesperson not found." };
 
   revalidatePath("/admin/salespeople");
   return { success: true };
 }
 
-/**
- * Generates a fresh temporary password and sets it directly on the
- * salesperson's real login — for when they've forgotten their
- * password or an admin wants to reset access. Shown once, same as
- * account creation.
- */
+/** A fresh temporary password on their real login, shown once. */
 export async function resetSalespersonPasswordAction(id: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
-
-  const tempPassword = Math.random().toString(36).slice(2, 10) + "A1!";
+  const denied = await guard();
+  if (denied) return denied;
+  if (!isUuid(id)) return { success: false, error: "Salesperson not found." };
 
   const admin = createAdminClient();
+  const { data: target } = await admin.from("profiles").select("role").eq("id", id).maybeSingle();
+  if (target?.role !== "salesperson") return { success: false, error: "Salesperson not found." };
+
+  const tempPassword = temporaryPassword();
   const { error } = await admin.auth.admin.updateUserById(id, { password: tempPassword });
   if (error) return { success: false, error: error.message };
-
   return { success: true, tempPassword };
 }

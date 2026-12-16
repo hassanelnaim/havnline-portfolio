@@ -41,7 +41,11 @@ export async function computeSalespersonStats(salespersonId: string): Promise<Sa
   const { data: businesses } = await admin
     .from("businesses")
     .select("status, first_payment_date")
-    .eq("assigned_to", salespersonId);
+    .eq("assigned_to", salespersonId)
+    // Only sold businesses matter here, and a salesperson can have
+    // thousands of leads: reading them all would hit the 1,000-row cap.
+    .not("first_payment_date", "is", null)
+    .limit(5000);
 
   const { data: commissions } = await admin
     .from("commissions")
@@ -175,7 +179,9 @@ export async function evaluatePromotionsForSalesperson(salespersonId: string): P
 
   for (const promotion of promotions || []) {
     const existingStatus = existingByPromotion.get(promotion.id);
-    if (existingStatus === "approved" || existingStatus === "eligible") continue; // already there or already pending
+    // Already approved, already waiting, or denied by an admin: a denial
+    // stands (the admin can delete the record to let it come back).
+    if (existingStatus) continue;
 
     const meetsBusinesses = stats.businessesSoldLifetime >= promotion.required_businesses_sold;
     const meetsRetention = promotion.required_retention_percent === null || stats.retentionPercent >= promotion.required_retention_percent;

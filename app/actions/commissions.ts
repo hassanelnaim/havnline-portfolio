@@ -1,20 +1,22 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
 import { runProgressionEvaluation, computeSalespersonStats, computeRankProgress } from "@/lib/progression/engine";
 import type { ActionResult } from "./salespeople";
+import type { PipelineStatus } from "@/lib/database/types";
 
 const DEFAULT_COMMISSION_AMOUNT = 150.0;
 
-/**
- * Resolves the REAL commission amount for one milestone, based on the
- * salesperson's current rank. If their rank has a specific per-milestone
- * amount set, that replaces the $150 default entirely — this is what
- * makes rank progression actually mean something financially, not
- * just a badge.
- */
+/** Where each status sits in the lifecycle, so a button never moves a business backwards. */
+const ORDER: PipelineStatus[] = ["new_lead", "contacted", "interested", "demo", "trial", "paying_customer", "commission_1_pending", "commission_1_paid", "commission_2_pending", "commission_2_paid", "completed"];
+const forward = (from: PipelineStatus, to: PipelineStatus) => {
+  const a = ORDER.indexOf(from);
+  return a === -1 || ORDER.indexOf(to) > a ? to : from;
+};
+
+/** The commission for one milestone at the salesperson's current rank ($150 unless their rank sets its own amount). */
 async function resolveCommissionAmount(salespersonId: string): Promise<number> {
   const stats = await computeSalespersonStats(salespersonId);
   const { currentRank } = await computeRankProgress(stats.businessesSoldLifetime);
@@ -24,121 +26,152 @@ async function resolveCommissionAmount(salespersonId: string): Promise<number> {
   return DEFAULT_COMMISSION_AMOUNT;
 }
 
-async function requireAdmin(): Promise<void> {
-  const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not authenticated.");
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (profile?.role !== "admin") throw new Error("Only admins can do this.");
+async function guard(businessOrCommissionId: string): Promise<ActionResult | null> {
+  try {
+    await requireAdmin();
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Not authorized.") };
+  }
+  if (!isUuid(businessOrCommissionId)) return { success: false, error: "Not found." };
+  return null;
+}
+
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Detroit" });
+
+function revalidate(businessId: string) {
+  revalidatePath("/admin/commissions");
+  revalidatePath(`/admin/businesses/${businessId}`);
+  revalidatePath(`/sales/businesses/${businessId}`);
+  revalidatePath("/admin");
+  revalidatePath("/sales");
+  revalidatePath("/sales/earnings");
 }
 
 /**
- * Marks the business's first paid month as complete — this is the
- * exact moment, per the spec, that Commission #1 ($150) becomes real.
- * Creates the commission record (status: pending) and advances the
- * business's pipeline status. Admin-only: salespeople can view their
- * commissions but never trigger or edit them, matching the spec's
- * explicit security requirement.
+ * The business paid for real: it becomes a paying customer, and this is
+ * the sale that counts toward the salesperson's rank (first payment date).
  */
-export async function markFirstMonthCompleteAction(businessId: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
+export async function markPayingCustomerAction(businessId: string): Promise<ActionResult> {
+  const denied = await guard(businessId);
+  if (denied) return denied;
 
   const admin = createAdminClient();
-  const { data: business } = await admin.from("businesses").select("assigned_to").eq("id", businessId).single();
-  if (!business?.assigned_to) return { success: false, error: "This business has no salesperson assigned — nobody to pay a commission to." };
+  const { data: business } = await admin.from("businesses").select("assigned_to, status, first_payment_date").eq("id", businessId).maybeSingle();
+  if (!business) return { success: false, error: "Business not found." };
+  if (!business.assigned_to) return { success: false, error: "Assign this business to a salesperson first, so the sale counts for someone." };
+  if (business.first_payment_date) return { success: false, error: "This business is already marked as paying." };
 
-  const today = new Date().toISOString().slice(0, 10);
-
-  const { error: businessError } = await admin
+  const { error } = await admin
     .from("businesses")
-    .update({ first_month_completed_at: today, status: "commission_1_pending" })
-    .eq("id", businessId);
-  if (businessError) return { success: false, error: businessError.message };
-
-  const commissionAmount = await resolveCommissionAmount(business.assigned_to);
-  const { error: commissionError } = await admin.from("commissions").upsert(
-    { business_id: businessId, salesperson_id: business.assigned_to, commission_number: 1, amount: commissionAmount, status: "pending", eligible_date: today },
-    { onConflict: "business_id,commission_number" }
-  );
-  if (commissionError) return { success: false, error: commissionError.message };
-
-  // A real sales event just happened — re-check ranks/milestones/
-  // promotions against this salesperson's actual updated stats.
-  await runProgressionEvaluation(business.assigned_to);
-
-  revalidatePath("/admin/commissions");
-  revalidatePath(`/admin/businesses/${businessId}`);
-  return { success: true };
-}
-
-export async function markSecondMonthCompleteAction(businessId: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
-
-  const admin = createAdminClient();
-  const { data: business } = await admin.from("businesses").select("assigned_to").eq("id", businessId).single();
-  if (!business?.assigned_to) return { success: false, error: "This business has no salesperson assigned." };
-
-  const today = new Date().toISOString().slice(0, 10);
-
-  const { error: businessError } = await admin
-    .from("businesses")
-    .update({ second_month_completed_at: today, status: "commission_2_pending" })
-    .eq("id", businessId);
-  if (businessError) return { success: false, error: businessError.message };
-
-  const commissionAmount = await resolveCommissionAmount(business.assigned_to);
-  const { error: commissionError } = await admin.from("commissions").upsert(
-    { business_id: businessId, salesperson_id: business.assigned_to, commission_number: 2, amount: commissionAmount, status: "pending", eligible_date: today },
-    { onConflict: "business_id,commission_number" }
-  );
-  if (commissionError) return { success: false, error: commissionError.message };
-
-  await runProgressionEvaluation(business.assigned_to);
-
-  revalidatePath("/admin/commissions");
-  revalidatePath(`/admin/businesses/${businessId}`);
-  return { success: true };
-}
-
-export async function markCommissionPaidAction(commissionId: string): Promise<ActionResult> {
-  try {
-    await requireAdmin();
-  } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : "Not authorized." };
-  }
-
-  const admin = createAdminClient();
-  const today = new Date().toISOString().slice(0, 10);
-
-  const { data: commission, error } = await admin
-    .from("commissions")
-    .update({ status: "paid", paid_date: today })
-    .eq("id", commissionId)
-    .select()
-    .single();
+    .update({ first_payment_date: today(), status: forward(business.status, "paying_customer") })
+    .eq("id", businessId)
+    .is("first_payment_date", null);
   if (error) return { success: false, error: error.message };
 
-  // If this was commission #2 being paid, the business's full
-  // lifecycle with this salesperson is now complete, per the spec.
-  if (commission.commission_number === 2) {
-    await admin.from("businesses").update({ status: "completed" }).eq("id", commission.business_id);
-  } else {
-    await admin.from("businesses").update({ status: "commission_1_paid" }).eq("id", commission.business_id);
+  await admin.from("activity_log").insert({ business_id: businessId, salesperson_id: null, type: "status_change", content: "Status changed to paying_customer (first payment received)" });
+  await runProgressionEvaluation(business.assigned_to);
+  revalidate(businessId);
+  return { success: true };
+}
+
+/**
+ * Creates the commission for a completed paid month, only if it doesn't
+ * exist yet. Never touches one that's already there: clicking again must
+ * not turn a paid commission back into a pending one (and pay it twice).
+ */
+async function createCommission(businessId: string, salespersonId: string, number: 1 | 2): Promise<string | null> {
+  const admin = createAdminClient();
+  const amount = await resolveCommissionAmount(salespersonId);
+  const { error } = await admin
+    .from("commissions")
+    .upsert(
+      { business_id: businessId, salesperson_id: salespersonId, commission_number: number, amount, status: "pending", eligible_date: today() },
+      { onConflict: "business_id,commission_number", ignoreDuplicates: true }
+    );
+  return error ? error.message : null;
+}
+
+/** First paid month complete: Commission #1 becomes owed. */
+export async function markFirstMonthCompleteAction(businessId: string): Promise<ActionResult> {
+  const denied = await guard(businessId);
+  if (denied) return denied;
+
+  const admin = createAdminClient();
+  const { data: business } = await admin.from("businesses").select("assigned_to, status, first_payment_date, first_month_completed_at").eq("id", businessId).maybeSingle();
+  if (!business) return { success: false, error: "Business not found." };
+  if (!business.assigned_to) return { success: false, error: "This business has no salesperson assigned — nobody to pay a commission to." };
+  if (business.first_month_completed_at) return { success: false, error: "The first month is already marked complete." };
+
+  const { error: businessError } = await admin
+    .from("businesses")
+    .update({
+      first_payment_date: business.first_payment_date || today(),
+      first_month_completed_at: today(),
+      status: forward(business.status, "commission_1_pending"),
+    })
+    .eq("id", businessId)
+    .is("first_month_completed_at", null);
+  if (businessError) return { success: false, error: businessError.message };
+
+  const err = await createCommission(businessId, business.assigned_to, 1);
+  if (err) return { success: false, error: err };
+
+  await runProgressionEvaluation(business.assigned_to);
+  revalidate(businessId);
+  return { success: true };
+}
+
+/** Second paid month complete: Commission #2 becomes owed. Only after the first. */
+export async function markSecondMonthCompleteAction(businessId: string): Promise<ActionResult> {
+  const denied = await guard(businessId);
+  if (denied) return denied;
+
+  const admin = createAdminClient();
+  const { data: business } = await admin.from("businesses").select("assigned_to, status, first_month_completed_at, second_month_completed_at").eq("id", businessId).maybeSingle();
+  if (!business) return { success: false, error: "Business not found." };
+  if (!business.assigned_to) return { success: false, error: "This business has no salesperson assigned." };
+  if (!business.first_month_completed_at) return { success: false, error: "Mark the first month complete first." };
+  if (business.second_month_completed_at) return { success: false, error: "The second month is already marked complete." };
+
+  const { error: businessError } = await admin
+    .from("businesses")
+    .update({ second_month_completed_at: today(), status: forward(business.status, "commission_2_pending") })
+    .eq("id", businessId)
+    .is("second_month_completed_at", null);
+  if (businessError) return { success: false, error: businessError.message };
+
+  const err = await createCommission(businessId, business.assigned_to, 2);
+  if (err) return { success: false, error: err };
+
+  await runProgressionEvaluation(business.assigned_to);
+  revalidate(businessId);
+  return { success: true };
+}
+
+/** Marks a pending commission paid. Paying the same one twice does nothing. */
+export async function markCommissionPaidAction(commissionId: string): Promise<ActionResult> {
+  const denied = await guard(commissionId);
+  if (denied) return denied;
+
+  const admin = createAdminClient();
+  const { data: rows, error } = await admin
+    .from("commissions")
+    .update({ status: "paid", paid_date: today() })
+    .eq("id", commissionId)
+    .eq("status", "pending")
+    .select();
+  if (error) return { success: false, error: error.message };
+  const commission = rows?.[0];
+  if (!commission) return { success: false, error: "That commission is already paid, or it doesn't exist." };
+
+  const { data: business } = await admin.from("businesses").select("status").eq("id", commission.business_id).maybeSingle();
+  if (business) {
+    const next = commission.commission_number === 2 ? forward(business.status, "completed") : forward(business.status, "commission_1_paid");
+    if (next !== business.status) await admin.from("businesses").update({ status: next }).eq("id", commission.business_id);
   }
 
-  // Commission actually paid — "commission_earned" milestones (which
-  // deliberately only count PAID, not pending, amounts) may newly
-  // qualify now.
+  // Paid commissions count toward "commission earned" milestones.
   await runProgressionEvaluation(commission.salesperson_id);
-
-  revalidatePath("/admin/commissions");
+  revalidate(commission.business_id);
   return { success: true };
 }

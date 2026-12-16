@@ -1,10 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
 import type { DbCommission } from "@/lib/database/types";
+import { fetchAll } from "./fetchAll";
 
 export async function getAllCommissions(): Promise<DbCommission[]> {
   const supabase = createClient();
-  const { data } = await supabase.from("commissions").select("*").order("created_at", { ascending: false });
-  return data || [];
+  return fetchAll<DbCommission>((from, to) => supabase.from("commissions").select("*").order("created_at", { ascending: false }).order("id").range(from, to));
 }
 
 export async function getMyCommissions(salespersonId: string): Promise<DbCommission[]> {

@@ -3,7 +3,7 @@ import { useState, useMemo, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Papa from "papaparse";
-import { Upload, Filter, Trash2 } from "lucide-react";
+import { Upload, Filter, Trash2, Clock } from "lucide-react";
 import type { DbBusiness, DbProfile, PipelineStatus } from "@/lib/database/types";
 import { PIPELINE_LABELS } from "@/lib/database/types";
 import { importLeadsAction, assignLeadsAction, deleteLeadsAction, type ImportRow } from "@/app/actions/leads";
@@ -13,7 +13,9 @@ import { Input } from "@/components/ui/input";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
-export function LeadsClient({ initialBusinesses, salespeople }: { initialBusinesses: DbBusiness[]; salespeople: DbProfile[] }) {
+export type LeadRow = DbBusiness & { slowLabel: string; slowNow: boolean };
+
+export function LeadsClient({ initialBusinesses, salespeople }: { initialBusinesses: LeadRow[]; salespeople: DbProfile[] }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
 
@@ -40,7 +42,8 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
             setImportMsg(result.error || "Import failed.");
             return;
           }
-          setImportMsg(`Imported ${result.imported} new leads. Skipped ${result.skippedDuplicates} duplicates.`);
+          const plural = (n: number | undefined = 0, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+          setImportMsg(`Imported ${plural(result.imported, "new lead", "new leads")}. Skipped ${plural(result.skippedDuplicates, "duplicate", "duplicates")}${result.skippedBlank ? ` and ${plural(result.skippedBlank, "row", "rows")} with no business name` : ""}.`);
           router.refresh();
         });
       },
@@ -52,16 +55,18 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [salespersonFilter, setSalespersonFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
+  const [slowOnly, setSlowOnly] = useState(false);
 
   const filtered = useMemo(() => {
     return initialBusinesses.filter((b) => {
       if (statusFilter !== "all" && b.status !== statusFilter) return false;
       if (salespersonFilter === "unassigned" && b.assigned_to) return false;
       if (salespersonFilter !== "all" && salespersonFilter !== "unassigned" && b.assigned_to !== salespersonFilter) return false;
+      if (slowOnly && !b.slowNow) return false;
       if (search && !b.business_name.toLowerCase().includes(search.toLowerCase())) return false;
       return true;
     });
-  }, [initialBusinesses, statusFilter, salespersonFilter, search]);
+  }, [initialBusinesses, statusFilter, salespersonFilter, search, slowOnly]);
 
   // Bulk assign
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -95,10 +100,16 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
     }
   }
 
+  const [assignError, setAssignError] = useState<string | null>(null);
   function handleBulkAssign() {
     if (!assignTo || selected.size === 0) return;
+    setAssignError(null);
     startTransition(async () => {
-      await assignLeadsAction(Array.from(selected), assignTo);
+      const r = await assignLeadsAction(Array.from(selected), assignTo === "__none" ? null : assignTo);
+      if (!r.success) {
+        setAssignError(r.error || "Couldn't assign those leads.");
+        return;
+      }
       setSelected(new Set());
       router.refresh();
     });
@@ -149,28 +160,34 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
             <option value="unassigned">Unassigned</option>
             {salespeople.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
           </select>
+          <label className="flex items-center gap-1.5 text-[12.5px] text-text-muted">
+            <input type="checkbox" checked={slowOnly} onChange={(e) => setSlowOnly(e.target.checked)} data-testid="slow-only" /> Slow right now
+          </label>
 
           {selected.size > 0 && (
             <div className="ml-auto flex items-center gap-2">
               <span className="text-[12.5px] text-text-muted">{selected.size} selected</span>
               <select value={assignTo} onChange={(e) => setAssignTo(e.target.value)} className="h-9 rounded-lg border border-border bg-card px-3 text-[13px]">
                 <option value="">Assign to…</option>
-                {salespeople.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+                {salespeople.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+                <option value="__none">Nobody (unassign)</option>
               </select>
               <Button size="sm" variant="brand" onClick={handleBulkAssign} disabled={!assignTo}>Assign</Button>
               <Button size="sm" variant="danger" onClick={() => setConfirmingDelete(true)}><Trash2 className="h-3.5 w-3.5" /> Delete</Button>
             </div>
           )}
+          {assignError && <div className="w-full rounded-lg border border-danger/20 bg-danger-soft px-3.5 py-2.5 text-[12.5px] text-danger">{assignError}</div>}
         </CardContent>
       </Card>
 
-      {/* Desktop/tablet: real table, unchanged. */}
+      {/* Desktop/tablet: real table. */}
       <Card className="hidden md:block">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead><input type="checkbox" checked={allFilteredSelected} onChange={toggleSelectAll} /></TableHead>
               <TableHead>Business name</TableHead>
+              <TableHead>Best time to call</TableHead>
               <TableHead>Area</TableHead>
               <TableHead>Phone number</TableHead>
               <TableHead>Website</TableHead>
@@ -182,6 +199,7 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
               <TableRow key={b.id}>
                 <TableCell><input type="checkbox" checked={selected.has(b.id)} onChange={() => toggleSelect(b.id)} /></TableCell>
                 <TableCell><Link href={`/admin/businesses/${b.id}`} className="font-medium text-brand hover:underline">{b.business_name}</Link></TableCell>
+                <TableCell><span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] ${b.slowNow ? "font-semibold text-success" : "text-text-muted"}`} data-testid="slow-label"><Clock className="h-3.5 w-3.5" /> {b.slowLabel}</span></TableCell>
                 <TableCell>{b.city ? `${b.city}${b.state ? `, ${b.state}` : ""}` : "—"}</TableCell>
                 <TableCell className="font-mono text-text-muted">
                   {b.phone ? <a href={`tel:${b.phone}`} className="text-brand hover:underline">{b.phone}</a> : "—"}
@@ -210,6 +228,7 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
               <div className="min-w-0 flex-1">
                 <Link href={`/admin/businesses/${b.id}`} className="font-medium text-brand hover:underline">{b.business_name}</Link>
                 <div className="mt-0.5 text-[12px] text-text-muted">{b.city ? `${b.city}${b.state ? `, ${b.state}` : ""}` : "—"}</div>
+                <div className={`mt-1 flex items-center gap-1.5 text-[12px] ${b.slowNow ? "font-semibold text-success" : "text-text-muted"}`}><Clock className="h-3 w-3" /> {b.slowLabel}</div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft pt-2 text-[12px] text-text-muted">
                   {b.phone ? <a href={`tel:${b.phone}`} className="font-mono text-brand hover:underline">{b.phone}</a> : <span className="font-mono">—</span>}
                   {b.website && <span className="truncate">{b.website}</span>}
