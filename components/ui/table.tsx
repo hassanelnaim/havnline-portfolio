@@ -11,8 +11,8 @@ const TableBody = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes
 TableBody.displayName = "TableBody";
 const TableRow = React.forwardRef<HTMLTableRowElement, React.HTMLAttributes<HTMLTableRowElement>>(({ className, ...props }, ref) => <tr ref={ref} className={cn("border-b border-border-soft last:border-0 hover:bg-paper", className)} {...props} />);
 TableRow.displayName = "TableRow";
-const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttributes<HTMLTableCellElement>>(({ className, ...props }, ref) => <th ref={ref} className={cn("h-10 px-4 text-left text-[11px] font-semibold uppercase tracking-wide text-text-faint", className)} {...props} />);
+const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttributes<HTMLTableCellElement>>(({ className, ...props }, ref) => <th ref={ref} className={cn("h-10 bg-paper/60 px-4 text-left text-[11px] font-semibold uppercase tracking-wide text-text-faint first:rounded-tl-2xl last:rounded-tr-2xl", className)} {...props} />);
 TableHead.displayName = "TableHead";
-const TableCell = React.forwardRef<HTMLTableCellElement, React.TdHTMLAttributes<HTMLTableCellElement>>(({ className, ...props }, ref) => <td ref={ref} className={cn("px-4 py-3 text-text", className)} {...props} />);
+const TableCell = React.forwardRef<HTMLTableCellElement, React.TdHTMLAttributes<HTMLTableCellElement>>(({ className, ...props }, ref) => <td ref={ref} className={cn("px-4 py-3.5 text-text", className)} {...props} />);
 TableCell.displayName = "TableCell";
 export { Table, TableHeader, TableBody, TableRow, TableHead, TableCell };

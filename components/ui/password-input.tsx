@@ -12,7 +12,7 @@ const PasswordInput = React.forwardRef<HTMLInputElement, Omit<React.InputHTMLAtt
         <input
           type={visible ? "text" : "password"}
           className={cn(
-            "flex h-9 w-full rounded-lg border border-border bg-card px-3 pr-10 text-[13.5px] text-text placeholder:text-text-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:opacity-50",
+            "flex h-9 w-full rounded-lg border border-border bg-card px-3 pr-10 text-[14px] text-text placeholder:text-text-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:opacity-50",
             className
           )}
           ref={ref}
@@ -21,7 +21,7 @@ const PasswordInput = React.forwardRef<HTMLInputElement, Omit<React.InputHTMLAtt
         <button
           type="button"
           onClick={() => setVisible((v) => !v)}
-          className="absolute right-0 top-0 flex h-9 w-9 items-center justify-center text-text-faint hover:text-text"
+          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-text-faint hover:text-text"
           aria-label={visible ? "Hide password" : "Show password"}
           tabIndex={-1}
         >

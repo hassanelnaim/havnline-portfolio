@@ -1,67 +1,91 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
+import { Wallet, CheckCircle2, Hourglass, BarChart3, Receipt } from "lucide-react";
 import { getCurrentProfile } from "@/lib/supabase/profile";
 import { getMyCommissions, summarizeCommissions } from "@/lib/data/commissions";
-import { getAllBusinesses } from "@/lib/data/businesses";
-import { Card } from "@/components/ui/card";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
+import { barsByMonth } from "@/lib/data/stats";
+import { formatCurrency, formatDate, formatMoneyShort } from "@/lib/format";
+import { PageHeader, StatTile, Section } from "@/components/ui/page";
+import { BarChart } from "@/components/ui/charts";
+import { EmptyState } from "@/components/ui/empty-state";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Earnings" };
+
+function StatusPill({ status }: { status: "pending" | "paid" }) {
+  return <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium", status === "paid" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>{status === "paid" ? <CheckCircle2 className="h-3 w-3" /> : <Hourglass className="h-3 w-3" />}{status === "paid" ? "Paid" : "Pending"}</span>;
+}
 
 export default async function EarningsPage() {
   const profile = await getCurrentProfile();
   if (!profile) redirect("/login");
 
-  const [commissions, businesses] = await Promise.all([getMyCommissions(profile.id), getAllBusinesses()]);
+  const commissions = await getMyCommissions(profile.id);
+  const ids = Array.from(new Set(commissions.map((c) => c.business_id)));
+  const supabase = createClient();
+  const { data: names } = ids.length ? await supabase.from("businesses").select("id, business_name").in("id", ids) : { data: [] as { id: string; business_name: string }[] };
+  const businessName = (id: string) => names?.find((b) => b.id === id)?.business_name || "A business";
+
   const { pending, paid, lifetime } = summarizeCommissions(commissions);
-  const businessName = (id: string) => businesses.find((b) => b.id === id)?.business_name || "—";
+  const bars = barsByMonth(commissions.map((c) => ({ date: c.paid_date || c.eligible_date || c.created_at.slice(0, 10), amount: Number(c.amount) })), 6);
+  const thisMonth = bars[bars.length - 1]?.value || 0;
 
   return (
     <div>
-      <h1 className="font-display text-[24px] font-semibold text-ink">Earnings</h1>
-      <p className="mt-1 text-[13.5px] text-text-muted">Your commission history — amounts and status are set by your admin and can't be edited here.</p>
+      <PageHeader title="Earnings" description="You earn a commission for each of a customer's first two paid months. Your admin sets the amounts and marks them paid." />
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card"><div className="text-[12.5px] text-text-muted">Pending</div><div className="mt-2 font-display text-[26px] font-semibold text-warning">{formatCurrency(pending)}</div></div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card"><div className="text-[12.5px] text-text-muted">Paid</div><div className="mt-2 font-display text-[26px] font-semibold text-success">{formatCurrency(paid)}</div></div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card"><div className="text-[12.5px] text-text-muted">Lifetime</div><div className="mt-2 font-display text-[26px] font-semibold text-brand">{formatCurrency(lifetime)}</div></div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile label="Pending" value={formatMoneyShort(pending)} sub="Earned, not paid out yet" icon={Hourglass} tone="warning" testId="earn-pending" />
+        <StatTile label="Paid" value={formatMoneyShort(paid)} sub="Already paid to you" icon={CheckCircle2} tone="success" testId="earn-paid" />
+        <StatTile label="All time" value={formatMoneyShort(lifetime)} sub={`${formatMoneyShort(thisMonth)} this month`} icon={Wallet} testId="earn-lifetime" />
       </div>
 
-      {/* Desktop/tablet: real table, unchanged. */}
-      <Card className="mt-6 hidden md:block">
-        <Table>
-          <TableHeader><TableRow><TableHead>Business</TableHead><TableHead>Commission</TableHead><TableHead>Amount</TableHead><TableHead>Eligible</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
-          <TableBody>
-            {commissions.map((c) => (
-              <TableRow key={c.id}>
-                <TableCell className="font-medium">{businessName(c.business_id)}</TableCell>
-                <TableCell>#{c.commission_number}</TableCell>
-                <TableCell>{formatCurrency(Number(c.amount))}</TableCell>
-                <TableCell>{formatDate(c.eligible_date)}</TableCell>
-                <TableCell><Badge variant={c.status === "paid" ? "success" : "warning"}>{c.status}</Badge></TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {commissions.length === 0 && <div className="p-8 text-center text-[13px] text-text-muted">No commissions yet — they'll show up here once a customer completes their first paid month.</div>}
-      </Card>
+      <div className="mt-5">
+        <Section title="Last 6 months" icon={BarChart3} description="By the month each commission was earned or paid.">
+          <BarChart bars={bars} height={130} ariaLabel={`Commissions per month: ${bars.map((b) => `${b.label} $${b.value}`).join(", ")}`} />
+        </Section>
+      </div>
 
-      {/* Mobile: same data, stacked cards. */}
-      <div className="mt-6 space-y-2.5 md:hidden">
-        {commissions.map((c) => (
-          <Card key={c.id} className="p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-[14px] font-semibold text-ink">{businessName(c.business_id)}</div>
-                <div className="mt-0.5 text-[12px] text-text-muted">Commission #{c.commission_number} · Eligible {formatDate(c.eligible_date)}</div>
-              </div>
-              <Badge variant={c.status === "paid" ? "success" : "warning"}>{c.status}</Badge>
+      <div className="mt-5">
+        {commissions.length === 0 ? (
+          <EmptyState icon={Receipt} title="No commissions yet" description="When a restaurant you sold finishes its first paid month, your first commission shows up here." action={<Link href="/sales/leads" className="text-[13px] font-medium text-brand hover:underline">Go to My Leads</Link>} />
+        ) : (
+          <Section title="Commission history" bodyClassName="p-0">
+            <div className="hidden md:block">
+              <table className="w-full text-[13.5px]">
+                <thead><tr className="border-y border-border bg-paper/60 text-left text-[11px] font-semibold uppercase tracking-wide text-text-faint"><th className="px-5 py-3">Business</th><th className="px-4 py-3">For</th><th className="px-4 py-3">Earned</th><th className="px-4 py-3">Paid</th><th className="px-4 py-3">Status</th><th className="px-5 py-3 text-right">Amount</th></tr></thead>
+                <tbody>
+                  {commissions.map((c) => (
+                    <tr key={c.id} className="border-b border-border-soft last:border-0">
+                      <td className="px-5 py-3.5 font-medium text-ink">{businessName(c.business_id)}</td>
+                      <td className="px-4 py-3.5 text-text-muted">{c.commission_number === 1 ? "1st paid month" : "2nd paid month"}</td>
+                      <td className="px-4 py-3.5 text-text-muted">{formatDate(c.eligible_date)}</td>
+                      <td className="px-4 py-3.5 text-text-muted">{formatDate(c.paid_date)}</td>
+                      <td className="px-4 py-3.5"><StatusPill status={c.status} /></td>
+                      <td className="tabular px-5 py-3.5 text-right font-semibold text-ink">{formatCurrency(Number(c.amount))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div className="mt-2.5 border-t border-border-soft pt-2.5 font-display text-[16px] font-semibold text-ink">{formatCurrency(Number(c.amount))}</div>
-          </Card>
-        ))}
-        {commissions.length === 0 && <Card className="p-8 text-center text-[13px] text-text-muted">No commissions yet — they'll show up here once a customer completes their first paid month.</Card>}
+            <ul className="divide-y divide-border-soft border-t border-border md:hidden">
+              {commissions.map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-semibold text-ink">{businessName(c.business_id)}</div>
+                    <div className="mt-0.5 text-[12.5px] text-text-muted">{c.commission_number === 1 ? "1st" : "2nd"} paid month · {formatDate(c.paid_date || c.eligible_date)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="tabular text-[14px] font-semibold text-ink">{formatCurrency(Number(c.amount))}</div>
+                    <div className="mt-1"><StatusPill status={c.status} /></div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
       </div>
     </div>
   );

@@ -1,26 +1,31 @@
+import { Hourglass, CheckCircle2, Wallet } from "lucide-react";
 import { getAllCommissions, summarizeCommissions } from "@/lib/data/commissions";
 import { getAllBusinesses } from "@/lib/data/businesses";
 import { getAllSalespeople } from "@/lib/data/profiles";
 import { CommissionsClient } from "@/components/admin/commissions-client";
-import { formatCurrency } from "@/lib/format";
+import { PageHeader, StatTile } from "@/components/ui/page";
+import { formatMoneyShort, officeToday } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Commissions" };
 
 export default async function CommissionsPage() {
   const [commissions, businesses, salespeople] = await Promise.all([getAllCommissions(), getAllBusinesses(), getAllSalespeople()]);
   const { pending, paid } = summarizeCommissions(commissions);
+  const month = officeToday().slice(0, 7);
+  const paidThisMonth = commissions.filter((c) => c.status === "paid" && (c.paid_date || "").startsWith(month)).reduce((n, c) => n + Number(c.amount), 0);
+  const names = Object.fromEntries(businesses.map((b) => [b.id, b.business_name]));
+  const people = Object.fromEntries(salespeople.map((s) => [s.id, s.full_name]));
 
   return (
     <div>
-      <h1 className="font-display text-[24px] font-semibold text-ink">Commissions</h1>
-      <p className="mt-1 text-[13.5px] text-text-muted">Every commission owed and paid, across the whole team.</p>
-
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card"><div className="text-[12.5px] text-text-muted">Total pending</div><div className="mt-2 font-display text-[28px] font-semibold text-warning">{formatCurrency(pending)}</div></div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card"><div className="text-[12.5px] text-text-muted">Total paid</div><div className="mt-2 font-display text-[28px] font-semibold text-success">{formatCurrency(paid)}</div></div>
+      <PageHeader title="Commissions" description="One commission per paid month, for each customer's first two months. Mark them paid once you've sent the money." />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile label="Owed" value={formatMoneyShort(pending)} sub={`${commissions.filter((c) => c.status === "pending").length} waiting`} icon={Hourglass} tone="warning" />
+        <StatTile label="Paid this month" value={formatMoneyShort(paidThisMonth)} icon={CheckCircle2} tone="success" />
+        <StatTile label="Paid all time" value={formatMoneyShort(paid)} icon={Wallet} />
       </div>
-
-      <div className="mt-6"><CommissionsClient commissions={commissions} businesses={businesses} salespeople={salespeople} /></div>
+      <div className="mt-5"><CommissionsClient commissions={commissions} businessNames={names} salespeople={people} /></div>
     </div>
   );
 }

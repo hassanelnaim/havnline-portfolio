@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { UserPlus, Pencil, KeyRound, Phone, PowerOff, Power, Copy, Check } from "lucide-react";
+import { UserPlus, Pencil, KeyRound, Phone, PowerOff, Power, Copy, Check, Users } from "lucide-react";
 import type { DbProfile, DbRank } from "@/lib/database/types";
 import {
   createSalespersonAction,
@@ -11,16 +11,18 @@ import {
   resetSalespersonPasswordAction,
 } from "@/app/actions/salespeople";
 import { provisionSalespersonNumberAction } from "@/app/actions/twilio-numbers";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { RankBadge } from "@/components/progression/rank-badge";
+import { PageHeader } from "@/components/ui/page";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useToast } from "@/components/ui/toast";
+import { formatPhone, initials, timeAgo } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
-export type SalespersonRow = DbProfile & { leadCount: number; customerCount: number; rank: DbRank | null };
+export type SalespersonRow = DbProfile & { leadCount: number; customerCount: number; rank: DbRank | null; callsWeek: number; soldMonth: number; lastActive: string | null };
 
 function TempPassword({ email, password }: { email: string; password: string }) {
   const [copied, setCopied] = useState(false);
@@ -45,6 +47,7 @@ function TempPassword({ email, password }: { email: string; password: string }) 
 
 export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow[] }) {
   const router = useRouter();
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
 
   const [adding, setAdding] = useState(false);
@@ -84,11 +87,12 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
         return;
       }
       setEditing(null);
+      toast.success("Saved");
       router.refresh();
     });
   }
 
-  function rowAction(person: SalespersonRow, run: () => Promise<{ success: boolean; error?: string; tempPassword?: string }>) {
+  function rowAction(person: SalespersonRow, run: () => Promise<{ success: boolean; error?: string; tempPassword?: string }>, done?: string) {
     setRowError(null);
     setBusyId(person.id);
     startTransition(async () => {
@@ -99,69 +103,76 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
         return;
       }
       if (r.tempPassword) setReset({ email: person.email, password: r.tempPassword });
+      else if (done) toast.success(done);
       router.refresh();
     });
   }
 
+  const active = salespeople.filter((s) => s.is_active).length;
   return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button variant="brand" onClick={() => { setAdding(true); setCreated(null); setAddError(null); }} data-testid="add-salesperson">
-          <UserPlus className="h-4 w-4" /> Add salesperson
-        </Button>
-      </div>
+    <div>
+      <PageHeader
+        title="Salespeople"
+        description={salespeople.length ? `${active} active${salespeople.length > active ? `, ${salespeople.length - active} deactivated` : ""}. Add people, set up their HavnLine numbers and reset passwords.` : "Add your sales team here."}
+        actions={<Button variant="brand" onClick={() => { setAdding(true); setCreated(null); setAddError(null); }} data-testid="add-salesperson"><UserPlus className="h-4 w-4" /> Add salesperson</Button>}
+      />
 
-      <Card>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Salesperson</TableHead>
-              <TableHead>Rank</TableHead>
-              <TableHead>Leads</TableHead>
-              <TableHead>Customers</TableHead>
-              <TableHead>HavnLine number</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {salespeople.map((s) => (
-              <TableRow key={s.id} data-testid="salesperson-row" className={s.is_active ? "" : "opacity-60"}>
-                <TableCell>
-                  <div className="font-medium text-ink">{s.full_name}</div>
-                  <div className="text-[12px] text-text-faint">{s.email}{s.phone ? ` · ${s.phone}` : ""}</div>
-                  {rowError?.id === s.id && <div className="mt-1 text-[12px] text-danger" data-testid="row-error">{rowError.message}</div>}
-                </TableCell>
-                <TableCell><div className="flex items-center gap-2"><RankBadge rank={s.rank} size="sm" /><span className="text-[12.5px] text-text-muted">{s.rank?.name || "—"}</span></div></TableCell>
-                <TableCell>{s.leadCount}</TableCell>
-                <TableCell>{s.customerCount}</TableCell>
-                <TableCell className="font-mono text-[12.5px]">
+      {salespeople.length === 0 ? (
+        <EmptyState icon={Users} title="No salespeople yet" description="Add your first salesperson. They get a temporary password to log in with." action={<Button variant="brand" onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" /> Add salesperson</Button>} />
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {salespeople.map((s) => (
+            <div key={s.id} data-testid="salesperson-row" className={cn("rounded-2xl border border-border bg-card p-5 shadow-card", !s.is_active && "opacity-60")}>
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[14px] font-semibold text-brand-dark">{initials(s.full_name)}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-[15.5px] font-semibold text-ink">{s.full_name}</span>
+                    {s.is_active ? <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">Active</span> : <span className="rounded-full bg-paper px-2 py-0.5 text-[11px] font-medium text-text-muted">Deactivated</span>}
+                  </div>
+                  <div className="mt-0.5 truncate text-[12.5px] text-text-muted">{s.email}{s.phone ? ` · ${formatPhone(s.phone)}` : ""}</div>
+                </div>
+                <div className="flex items-center gap-1.5 rounded-full bg-paper py-1 pl-1 pr-2.5" title={s.rank?.name || "No rank"}>
+                  <RankBadge rank={s.rank} size="sm" />
+                  <span className="text-[12px] font-medium text-text">{s.rank?.name || "—"}</span>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-4 divide-x divide-border-soft rounded-xl border border-border-soft bg-paper/50 text-center">
+                {[["Calls (7d)", s.callsWeek], ["Leads", s.leadCount], ["Customers", s.customerCount], ["Sold (month)", s.soldMonth]].map(([label, v]) => (
+                  <div key={label as string} className="px-2 py-2.5">
+                    <div className="tabular font-display text-[18px] font-semibold text-ink">{(v as number).toLocaleString()}</div>
+                    <div className="text-[11px] text-text-faint">{label}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12.5px]">
                   {s.twilio_phone_number ? (
-                    s.twilio_phone_number
+                    <span className="inline-flex items-center gap-1.5 text-text-muted"><Phone className="h-3.5 w-3.5 text-success" /> HavnLine number <span className="font-medium text-ink">{formatPhone(s.twilio_phone_number)}</span></span>
                   ) : (
-                    <Button size="sm" variant="outline" disabled={pending || !s.is_active || !s.phone} title={s.phone ? "" : "Add their cell number first"} onClick={() => rowAction(s, () => provisionSalespersonNumberAction(s.id))}>
-                      <Phone className="h-3.5 w-3.5" /> {busyId === s.id ? "Setting up…" : "Set up number"}
+                    <Button size="sm" variant="outline" disabled={pending || !s.is_active || !s.phone} title={s.phone ? "" : "Add their cell number first"} onClick={() => rowAction(s, () => provisionSalespersonNumberAction(s.id), "HavnLine number set up")}>
+                      <Phone className="h-3.5 w-3.5" /> {busyId === s.id ? "Setting up…" : "Set up HavnLine number"}
                     </Button>
                   )}
-                </TableCell>
-                <TableCell>{s.is_active ? <Badge variant="success">Active</Badge> : <Badge variant="neutral">Deactivated</Badge>}</TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    <Button size="sm" variant="ghost" aria-label="Edit" onClick={() => { setEditing(s); setEditForm({ fullName: s.full_name, phone: s.phone || "" }); setEditError(null); }}><Pencil className="h-3.5 w-3.5" /></Button>
-                    <Button size="sm" variant="ghost" aria-label="Reset password" disabled={pending || !s.is_active} onClick={() => rowAction(s, () => resetSalespersonPasswordAction(s.id))}><KeyRound className="h-3.5 w-3.5" /></Button>
-                    {s.is_active ? (
-                      <Button size="sm" variant="ghost" aria-label="Deactivate" data-testid="deactivate" disabled={pending} onClick={() => rowAction(s, () => deactivateSalespersonAction(s.id))}><PowerOff className="h-3.5 w-3.5" /></Button>
-                    ) : (
-                      <Button size="sm" variant="ghost" aria-label="Reactivate" data-testid="reactivate" disabled={pending} onClick={() => rowAction(s, () => reactivateSalespersonAction(s.id))}><Power className="h-3.5 w-3.5" /></Button>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {salespeople.length === 0 && <div className="p-8 text-center text-[13px] text-text-muted">No salespeople yet. Add your first one above.</div>}
-      </Card>
+                  {s.lastActive && <div className="mt-1 text-[11.5px] text-text-faint">Last call {timeAgo(s.lastActive)}</div>}
+                </div>
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" aria-label="Edit" title="Edit" onClick={() => { setEditing(s); setEditForm({ fullName: s.full_name, phone: s.phone || "" }); setEditError(null); }}><Pencil className="h-3.5 w-3.5" /></Button>
+                  <Button size="sm" variant="ghost" aria-label="Reset password" title="Reset password" disabled={pending || !s.is_active} onClick={() => rowAction(s, () => resetSalespersonPasswordAction(s.id))}><KeyRound className="h-3.5 w-3.5" /></Button>
+                  {s.is_active ? (
+                    <Button size="sm" variant="ghost" aria-label="Deactivate" title="Deactivate" data-testid="deactivate" disabled={pending} onClick={() => rowAction(s, () => deactivateSalespersonAction(s.id), `${s.full_name} deactivated`)}><PowerOff className="h-3.5 w-3.5 text-danger" /></Button>
+                  ) : (
+                    <Button size="sm" variant="ghost" aria-label="Reactivate" title="Reactivate" data-testid="reactivate" disabled={pending} onClick={() => rowAction(s, () => reactivateSalespersonAction(s.id), `${s.full_name} reactivated`)}><Power className="h-3.5 w-3.5 text-success" /></Button>
+                  )}
+                </div>
+              </div>
+              {rowError?.id === s.id && <div className="mt-2 text-[12.5px] text-danger" data-testid="row-error">{rowError.message}</div>}
+            </div>
+          ))}
+        </div>
+      )}
 
       <Dialog open={adding} onOpenChange={(open) => !open && setAdding(false)}>
         <DialogContent>

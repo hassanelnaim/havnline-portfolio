@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import { refreshTranscriptAction } from "@/app/actions/calls";
 
 export function RefreshTranscriptButton({ callId }: { callId: string }) {
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -13,6 +15,7 @@ export function RefreshTranscriptButton({ callId }: { callId: string }) {
     startTransition(async () => {
       const result = await refreshTranscriptAction(callId);
       if (!result.success) setError(result.error || "Could not refresh.");
+      else router.refresh();
     });
   }
 

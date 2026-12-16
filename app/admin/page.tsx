@@ -1,150 +1,151 @@
 import Link from "next/link";
-import { Users, UserCheck, DollarSign, TrendingUp, PhoneCall, ArrowUpRight } from "lucide-react";
+import { Users, UserCheck, Wallet, PhoneCall, Hourglass, TrendingUp, Filter, Activity as ActivityIcon, ChevronRight, UserPlus } from "lucide-react";
 import { getAllBusinesses, countByStatus } from "@/lib/data/businesses";
 import { getAllCommissions, summarizeCommissions } from "@/lib/data/commissions";
 import { getAllSalespeople } from "@/lib/data/profiles";
 import { getRecentActivityCompanyWide } from "@/lib/data/activity";
+import { getRecentCallActivity, barsByDay, isToday } from "@/lib/data/stats";
 import { computeSalespersonStats } from "@/lib/progression/engine";
-import { formatCurrency } from "@/lib/format";
-import { StatusBadge } from "@/components/leads/status-badge";
-import { EmptyState } from "@/components/ui/empty-state";
+import { formatMoneyShort, timeAgo, initials } from "@/lib/format";
+import { FUNNEL, CUSTOMER_STATUSES } from "@/lib/pipeline";
 import { PIPELINE_LABELS } from "@/lib/database/types";
+import { PageHeader, StatTile, Section, SectionLink } from "@/components/ui/page";
+import { BarChart } from "@/components/ui/charts";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Overview" };
+
+const FUNNEL_COLORS = ["#8A93A6", "#2563EB", "#6D5AE6", "#A855F7", "#F59E0B", "#16A34A"];
 
 export default async function AdminOverviewPage() {
-  const [businesses, commissions, salespeople, recentActivityRaw] = await Promise.all([
-    getAllBusinesses(), getAllCommissions(), getAllSalespeople(), getRecentActivityCompanyWide(40),
+  const now = new Date();
+  const [businesses, commissions, salespeople, recentActivity, calls] = await Promise.all([
+    getAllBusinesses(), getAllCommissions(), getAllSalespeople(), getRecentActivityCompanyWide(7), getRecentCallActivity(14),
   ]);
 
-  // Only the moments that actually matter for a quick glance — real
-  // interest signals and real trial starts — not every routine call
-  // log or minor status shuffle.
-  const recentActivity = recentActivityRaw
-    .filter((a: any) => a.type === "status_change" && (a.content?.includes("interested") || a.content?.includes("trial")))
-    .slice(0, 8);
-
   const unassigned = businesses.filter((b) => !b.assigned_to).length;
-  const called = businesses.filter((b) => b.call_attempts > 0).length;
-  const customers = businesses.filter((b) => ["paying_customer", "commission_1_pending", "commission_1_paid", "commission_2_pending", "commission_2_paid", "completed"].includes(b.status)).length;
+  const customers = businesses.filter((b) => CUSTOMER_STATUSES.includes(b.status)).length;
+  const trials = businesses.filter((b) => b.status === "trial").length;
   const { pending } = summarizeCommissions(commissions);
-  const statusCounts = countByStatus(businesses);
-  const totalInPipeline = businesses.length || 1;
+  const counts = countByStatus(businesses);
+  const callsToday = calls.filter((c) => isToday(c.created_at, now)).length;
+  const weekAgo = now.getTime() - 7 * 86400000;
+  const callsWeek = calls.filter((c) => new Date(c.created_at).getTime() >= weekAgo);
+  const bars = barsByDay(calls, 14, "call", now);
 
-  const performerStats = await Promise.all(
-    salespeople.map(async (s) => ({ salesperson: s, stats: await computeSalespersonStats(s.id) }))
+  // Everyone who reached at least this stage, so the funnel only narrows.
+  const funnel = FUNNEL.map((stage, i) => ({
+    ...stage,
+    count: FUNNEL.slice(i).reduce((sum, s) => sum + s.statuses.reduce((n, st) => n + (counts[st] || 0), 0), 0),
+    color: FUNNEL_COLORS[i],
+  }));
+  const top = Math.max(1, funnel[0].count);
+  const lost = (counts.not_interested || 0) + (counts.bad_fit || 0) + (counts.no_response || 0) + (counts.cancelled || 0);
+
+  const team = await Promise.all(
+    salespeople.filter((s) => s.is_active).map(async (s) => {
+      const stats = await computeSalespersonStats(s.id);
+      const mine = businesses.filter((b) => b.assigned_to === s.id);
+      return {
+        person: s,
+        callsWeek: callsWeek.filter((c) => c.salesperson_id === s.id).length,
+        leads: mine.length,
+        trials: mine.filter((b) => b.status === "trial").length,
+        soldMonth: stats.salesThisMonth,
+        sold: stats.businessesSoldLifetime,
+      };
+    })
   );
-  const topPerformers = performerStats
-    .filter((p) => p.stats.salesThisMonth > 0)
-    .sort((a, b) => b.stats.salesThisMonth - a.stats.salesThisMonth)
-    .slice(0, 5);
+  team.sort((a, b) => b.soldMonth - a.soldMonth || b.callsWeek - a.callsWeek);
 
   return (
     <div>
-      <h1 className="font-display text-[24px] font-semibold text-ink">Overview</h1>
-      <p className="mt-1 text-[13.5px] text-text-muted">The whole sales organization, at a glance.</p>
+      <PageHeader title="Overview" description="How the whole sales team is doing right now." actions={<Link href="/admin/leads" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-4 text-[13px] font-medium text-white hover:bg-brand-dark"><UserPlus className="h-4 w-4" /> Import or assign leads</Link>} />
 
-      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-          <div className="flex items-center justify-between"><span className="text-[12.5px] text-text-muted">Total leads</span><Users className="h-4 w-4 text-brand" /></div>
-          <div className="mt-2 font-display text-[28px] font-semibold text-ink">{businesses.length}</div>
-          <div className="mt-1 text-[11.5px] text-text-faint">{unassigned} unassigned</div>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-          <div className="flex items-center justify-between"><span className="text-[12.5px] text-text-muted">Calls made</span><PhoneCall className="h-4 w-4 text-brand" /></div>
-          <div className="mt-2 font-display text-[28px] font-semibold text-ink">{called}</div>
-          <div className="mt-1 text-[11.5px] text-text-faint">of {businesses.length} leads</div>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-          <div className="flex items-center justify-between"><span className="text-[12.5px] text-text-muted">Customers</span><UserCheck className="h-4 w-4 text-success" /></div>
-          <div className="mt-2 font-display text-[28px] font-semibold text-ink">{customers}</div>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-          <div className="flex items-center justify-between"><span className="text-[12.5px] text-text-muted">Commissions owed</span><DollarSign className="h-4 w-4 text-warning" /></div>
-          <div className="mt-2 font-display text-[28px] font-semibold text-ink">{formatCurrency(pending)}</div>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-          <div className="flex items-center justify-between"><span className="text-[12.5px] text-text-muted">Salespeople</span><TrendingUp className="h-4 w-4 text-brand" /></div>
-          <div className="mt-2 font-display text-[28px] font-semibold text-ink">{salespeople.length}</div>
-        </div>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <StatTile label="Leads" value={businesses.length.toLocaleString()} sub={unassigned ? `${unassigned.toLocaleString()} unassigned` : "All assigned"} icon={Users} href="/admin/leads" />
+        <StatTile label="Calls today" value={callsToday} sub={`${callsWeek.length} this week`} icon={PhoneCall} href="/admin/calls" />
+        <StatTile label="On trial" value={trials} sub="Waiting to pay" icon={Hourglass} tone="warning" />
+        <StatTile label="Customers" value={customers} sub="Sold and paying" icon={UserCheck} tone="success" />
+        <StatTile label="Commissions owed" value={formatMoneyShort(pending)} sub="Pending payout" icon={Wallet} tone="achievement" href="/admin/commissions" />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.3fr_1fr]">
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-            <h2 className="font-display text-[15px] font-semibold text-ink">Pipeline</h2>
-            <div className="mt-4 space-y-2.5">
-              {(Object.keys(PIPELINE_LABELS) as (keyof typeof PIPELINE_LABELS)[])
-                .filter((status) => statusCounts[status])
-                .map((status) => {
-                  const count = statusCounts[status];
-                  const pct = Math.round((count / totalInPipeline) * 100);
-                  return (
-                    <div key={status}>
-                      <div className="mb-1 flex items-center justify-between text-[12.5px]">
-                        <span className="text-text">{PIPELINE_LABELS[status]}</span>
-                        <span className="text-text-muted">{count}</span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-soft">
-                        <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <Section title="Calls per day" icon={PhoneCall} description={`${calls.length} calls in the last 14 days`} action={<SectionLink href="/admin/calls">Calls</SectionLink>}>
+          <BarChart bars={bars} height={150} ariaLabel={`Calls per day for the last 14 days: ${bars.map((b) => `${b.key} ${b.value}`).join(", ")}`} />
+        </Section>
 
-          <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-            <h2 className="font-display text-[15px] font-semibold text-ink">Recent activity</h2>
-            <p className="mt-0.5 text-[11.5px] text-text-faint">Real interest signals and trial starts — not every routine update.</p>
-            {recentActivity.length === 0 ? (
-              <p className="mt-3 text-[13px] text-text-muted">Nothing to show yet — this fills in as leads turn interested or start their trial.</p>
-            ) : (
-              <div className="mt-3 divide-y divide-border-soft">
-                {recentActivity.map((a: any) => {
-                  const isTrial = a.content?.includes("trial");
-                  const isNotInterested = a.content?.includes("not_interested");
-                  const color = isTrial ? "border-brand bg-brand-soft" : isNotInterested ? "border-danger bg-danger-soft" : "border-success bg-success-soft";
-                  const label = isTrial ? "Started trial" : isNotInterested ? "Not interested" : "Interested";
-                  const textColor = isTrial ? "text-brand-dark" : isNotInterested ? "text-danger" : "text-success";
-                  return (
-                    <div key={a.id} className={`my-1.5 rounded-lg border-l-4 py-2.5 pl-3 pr-2 ${color}`}>
-                      <span className={`text-[11.5px] font-semibold uppercase tracking-wide ${textColor}`}>{label}</span>
-                      <div className="mt-0.5 text-[13px] font-medium text-ink">{a.businesses?.business_name || "a business"}</div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
-          <h2 className="font-display text-[15px] font-semibold text-ink">Top performers this month</h2>
-          {topPerformers.length === 0 ? (
-            <EmptyState
-              icon={TrendingUp}
-              title="No sales yet this month"
-              description="Once a lead's first payment comes in, your top performers will show up here."
-              className="mt-3 border-none bg-transparent px-0 py-6"
-            />
-          ) : (
-            <div className="mt-4 space-y-3">
-              {topPerformers.map((p, i) => (
-                <div key={p.salesperson.id} className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-paper text-[11px] font-semibold text-text-muted">{i + 1}</span>
-                    <span className="text-[13px] font-medium text-text">{p.salesperson.full_name}</span>
-                  </div>
-                  <span className="text-[12.5px] text-text-muted">{p.stats.salesThisMonth} sold</span>
+        <Section title="Pipeline" icon={Filter} description="Leads that reached each stage." testId="funnel">
+          <div className="space-y-2.5">
+            {funnel.map((f, i) => (
+              <div key={f.label}>
+                <div className="mb-1 flex items-baseline justify-between text-[13px]">
+                  <span className="font-medium text-text">{f.label}</span>
+                  <span className="tabular text-text-muted">{f.count.toLocaleString()}{i > 0 && funnel[i - 1].count ? <span className="ml-1.5 text-[11.5px] text-text-faint">{Math.round((f.count / funnel[i - 1].count) * 100)}%</span> : null}</span>
                 </div>
-              ))}
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-border-soft"><div className="h-full rounded-full" style={{ width: `${f.count ? Math.max(2, (f.count / top) * 100) : 0}%`, background: f.color }} /></div>
+              </div>
+            ))}
+          </div>
+          {lost > 0 && <div className="mt-4 border-t border-border-soft pt-3 text-[12.5px] text-text-muted">{lost.toLocaleString()} closed out (not interested, bad fit, no response or cancelled)</div>}
+        </Section>
+      </div>
+
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <Section title="Team this week" icon={TrendingUp} action={<SectionLink href="/admin/salespeople">Salespeople</SectionLink>} bodyClassName="p-0 pb-1" testId="leaderboard">
+          {team.length === 0 ? (
+            <div className="p-5"><EmptyState icon={UserPlus} title="No salespeople yet" description="Add your first salesperson, then assign them leads." action={<Link href="/admin/salespeople" className="text-[13px] font-medium text-brand hover:underline">Add a salesperson</Link>} className="border-none py-6" /></div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13.5px]">
+                <thead><tr className="border-y border-border bg-paper/60 text-left text-[11px] font-semibold uppercase tracking-wide text-text-faint"><th className="px-5 py-2.5">Salesperson</th><th className="px-3 py-2.5 text-right">Calls (7d)</th><th className="px-3 py-2.5 text-right">Leads</th><th className="px-3 py-2.5 text-right">Trials</th><th className="px-5 py-2.5 text-right">Sold (month)</th></tr></thead>
+                <tbody>
+                  {team.map((t, i) => (
+                    <tr key={t.person.id} className="border-b border-border-soft last:border-0">
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="tabular w-4 text-[12px] font-semibold text-text-faint">{i + 1}</span>
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand-dark">{initials(t.person.full_name)}</span>
+                          <span className="font-medium text-ink">{t.person.full_name}</span>
+                        </div>
+                      </td>
+                      <td className="tabular px-3 py-3 text-right">{t.callsWeek}</td>
+                      <td className="tabular px-3 py-3 text-right text-text-muted">{t.leads.toLocaleString()}</td>
+                      <td className="tabular px-3 py-3 text-right text-text-muted">{t.trials}</td>
+                      <td className="tabular px-5 py-3 text-right font-semibold text-ink">{t.soldMonth}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
-          <Link href="/admin/salespeople" className="mt-4 flex items-center gap-1 text-[12.5px] font-medium text-brand hover:underline">
-            View all salespeople <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
+        </Section>
+
+        <Section title="Recent activity" icon={ActivityIcon} bodyClassName="p-0 pb-1" testId="recent-activity">
+          {recentActivity.length === 0 ? (
+            <p className="px-5 pb-4 text-[13.5px] text-text-muted">Calls, notes and status changes from the team show up here.</p>
+          ) : (
+            <ul className="divide-y divide-border-soft">
+              {recentActivity.map((a: { id: string; type: string; content: string | null; created_at: string; business_id: string; businesses?: { business_name: string } | null }) => {
+                let text = a.content || a.type.replace("_", " ");
+                for (const [k, v] of Object.entries(PIPELINE_LABELS)) text = text.replace(new RegExp(`\\b${k}\\b`, "g"), v);
+                return (
+                  <li key={a.id}>
+                    <Link href={`/admin/businesses/${a.business_id}`} className="flex items-start gap-3 px-5 py-3 hover:bg-paper">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-medium text-ink">{a.businesses?.business_name || "A lead"}</div>
+                        <div className="mt-0.5 line-clamp-1 text-[12.5px] text-text-muted">{text}</div>
+                      </div>
+                      <time className="shrink-0 text-[12px] text-text-faint">{timeAgo(a.created_at, now)}</time>
+                      <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-text-faint" />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Section>
       </div>
     </div>
   );

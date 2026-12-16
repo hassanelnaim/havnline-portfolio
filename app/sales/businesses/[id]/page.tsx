@@ -7,6 +7,7 @@ import { slowWindowFor, slowStatus } from "@/lib/slowTimes";
 import { isUuid } from "@/lib/auth/guards";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Lead" };
 
 export default async function SalesBusinessDetailPage({ params }: { params: { id: string } }) {
   // RLS guarantees a salesperson only ever gets a result here if this

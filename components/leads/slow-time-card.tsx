@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { Clock } from "lucide-react";
 import { setSlowTimeAction } from "@/app/actions/business-updates";
 import { daysText, clock, isHomeZone, type SlowWindow } from "@/lib/slowTimes";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Section } from "@/components/ui/page";
+import { useToast } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ function zoneName(tz: string): string {
 /** The business's best time to call: when it's usually slow. Editable by the salesperson and the admin. */
 export function SlowTimeCard({ businessId, window, industry }: { businessId: string; window: SlowWindow; industry: string | null }) {
   const router = useRouter();
+  const toast = useToast();
   const [pending, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
   const [start, setStart] = useState(window.start);
@@ -35,6 +37,7 @@ export function SlowTimeCard({ businessId, window, industry }: { businessId: str
         return;
       }
       setEditing(false);
+      toast.success(input ? "Best time to call saved" : "Back to the default time");
       router.refresh();
     });
   }
@@ -43,19 +46,17 @@ export function SlowTimeCard({ businessId, window, industry }: { businessId: str
   const local = !isHomeZone(window.timezone) ? ` (${zoneName(window.timezone)})` : "";
 
   return (
-    <Card data-testid="slow-time-card">
-      <CardHeader><CardTitle className="flex items-center gap-2"><Clock className="h-4 w-4 text-brand" /> Best time to call</CardTitle></CardHeader>
-      <CardContent>
+    <Section title="Best time to call" icon={Clock} testId="slow-time-card">
         {!editing ? (
           <>
-            <div className="text-[14px] font-medium text-ink" data-testid="slow-window">
+            <div className="font-display text-[17px] font-semibold text-ink" data-testid="slow-window">
               {daysText(window.days)}, {clock(window.start)} to {clock(window.end)}{local}
             </div>
-            <div className="mt-0.5 text-[12px] text-text-faint">
+            <div className="mt-1 text-[12.5px] leading-relaxed text-text-muted">
               {window.isDefault ? `Default for ${industry ? `"${industry}"` : "this business"}. ${window.reason}.` : "Set for this business."}
             </div>
             <div className="mt-3 flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => setEditing(true)} data-testid="edit-slow-time">Change</Button>
+              <Button size="sm" variant="outline" onClick={() => { setStart(window.start); setEnd(window.end); setDays(window.days); setError(null); setEditing(true); }} data-testid="edit-slow-time">Change</Button>
               {!window.isDefault && <Button size="sm" variant="ghost" onClick={() => save(null)} disabled={pending}>Use the default</Button>}
             </div>
           </>
@@ -89,7 +90,6 @@ export function SlowTimeCard({ businessId, window, industry }: { businessId: str
             </div>
           </div>
         )}
-      </CardContent>
-    </Card>
+    </Section>
   );
 }

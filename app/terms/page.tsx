@@ -17,7 +17,7 @@ export default function SalesTermsPage() {
 
       <main className="mx-auto max-w-3xl px-6 py-12">
         <h1 className="font-display text-[28px] font-semibold text-ink">Independent Contractor Sales Agreement</h1>
-        <p className="mt-2 text-[13px] text-text-muted">Last updated: {new Date().toLocaleDateString()}</p>
+        <p className="mt-2 text-[13px] text-text-muted">Last updated: December 16, 2026</p>
 
         <div className="mt-4 rounded-xl border border-brand/20 bg-brand-soft px-4 py-3 text-[12.5px] leading-relaxed text-brand-dark">
           This is a starting template, not a finished legal document. Worker classification (independent
