@@ -11,16 +11,16 @@ export default async function AdminCallsPage() {
   const calls = (await getAllCallsWithDetails()) as unknown as CallRow[];
   const weekAgo = Date.now() - 7 * 86400000;
   const week = calls.filter((c) => new Date(c.created_at).getTime() >= weekAgo);
-  const connected = week.filter((c) => c.status === "completed" && (c.duration_seconds || 0) > 0);
-  const avg = connected.length ? Math.round(connected.reduce((n, c) => n + (c.duration_seconds || 0), 0) / connected.length) : 0;
+  const verified = week.filter((c) => c.verified);
+  const avg = verified.length ? Math.round(verified.reduce((n, c) => n + (c.lead_duration_seconds || 0), 0) / verified.length) : 0;
 
   return (
     <div>
-      <PageHeader title="Calls" description="Calls your salespeople placed through HavnLine, with recordings and transcripts. Calls they log by hand are on each lead's page." />
+      <PageHeader title="Calls" description="Every call your salespeople make goes through HavnLine, so this is the full record: who called, whether the restaurant answered, and for how long." />
       <div className="grid gap-4 sm:grid-cols-3">
         <StatTile label="Calls this week" value={week.length} icon={PhoneCall} />
-        <StatTile label="Connected" value={week.length ? `${Math.round((connected.length / week.length) * 100)}%` : "—"} sub={`${connected.length} answered this week`} icon={CheckCircle2} tone="success" />
-        <StatTile label="Average length" value={avg ? formatDuration(avg) : "—"} sub="Answered calls" icon={Clock} tone="neutral" />
+        <StatTile label="Verified" value={week.length ? `${Math.round((verified.length / week.length) * 100)}%` : "—"} sub={`${verified.length} answered and 30+ seconds`} icon={CheckCircle2} tone="success" />
+        <StatTile label="Average talk time" value={avg ? formatDuration(avg) : "—"} sub="Verified calls" icon={Clock} tone="neutral" />
       </div>
       <div className="mt-5"><CallsClient calls={calls} /></div>
     </div>

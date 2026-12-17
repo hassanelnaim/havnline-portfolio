@@ -316,14 +316,14 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
               {parsed.rows.length > 0 && (
                 <div className="mt-3 overflow-x-auto rounded-xl border border-border">
                   <table className="w-full text-[12.5px]">
-                    <thead><tr className="bg-paper/60 text-left text-[10.5px] font-semibold uppercase tracking-wide text-text-faint"><th className="px-3 py-2">Business</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">City</th><th className="px-3 py-2">Best time</th></tr></thead>
+                    <thead><tr className="bg-paper/60 text-left text-[10.5px] font-semibold uppercase tracking-wide text-text-faint"><th className="px-3 py-2">Business</th><th className="px-3 py-2">Phone</th><th className="hidden px-3 py-2 sm:table-cell">City</th><th className="px-3 py-2">Best time</th></tr></thead>
                     <tbody>
                       {parsed.rows.slice(0, 5).map((r, i) => (
                         <tr key={i} className="border-t border-border-soft">
                           <td className="px-3 py-2 font-medium text-ink">{r.business_name || <span className="text-danger">missing</span>}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-text-muted">{formatPhone(r.phone) || "—"}</td>
-                          <td className="px-3 py-2 text-text-muted">{r.city || "—"}</td>
-                          <td className="whitespace-nowrap px-3 py-2 text-text-muted">{r.slow_start && r.slow_end ? `${r.slow_start}–${r.slow_end} ${r.slow_days || ""}` : "Default"}</td>
+                          <td className="hidden px-3 py-2 text-text-muted sm:table-cell">{r.city || "—"}</td>
+                          <td className="px-3 py-2 text-text-muted">{r.slow_start && r.slow_end ? `${r.slow_start}–${r.slow_end} ${r.slow_days || ""}` : "Default"}</td>
                         </tr>
                       ))}
                     </tbody>

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireSalesperson, requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
-import { startBridgedCall, fetchTranscript, startTranscript } from "@/lib/integrations/twilio";
+import { startBridgedCall, fetchTranscript, startTranscript, salesCallerNumber } from "@/lib/integrations/twilio";
 import { toE164 } from "@/lib/format";
 import type { ActionResult } from "./salespeople";
 
@@ -13,7 +13,7 @@ export interface StartCallActionResult extends ActionResult {
 
 /**
  * Click-to-call: rings the salesperson's own phone first, then bridges
- * to the lead with the salesperson's HavnLine number as caller ID. The
+ * to the lead, both from the team's shared HavnLine number. The
  * "calls" row is made first (status "queued") so it shows right away.
  * One call at a time: a second tap while a call is still ringing or
  * connected is refused, so a double-click doesn't ring the lead twice.
@@ -29,14 +29,15 @@ export async function startCallAction(businessId: string): Promise<StartCallActi
 
   const admin = createAdminClient();
   const [{ data: profile }, { data: business }] = await Promise.all([
-    admin.from("profiles").select("phone, twilio_phone_number").eq("id", userId).maybeSingle(),
+    admin.from("profiles").select("phone").eq("id", userId).maybeSingle(),
     admin.from("businesses").select("phone, assigned_to").eq("id", businessId).maybeSingle(),
   ]);
 
   if (!business || business.assigned_to !== userId) return { success: false, error: "This lead isn't assigned to you." };
   const salespersonPhone = toE164(profile?.phone);
-  if (!salespersonPhone) return { success: false, error: "Your profile has no phone number on file — an admin needs to add one." };
-  if (!profile?.twilio_phone_number) return { success: false, error: "You don't have a HavnLine number yet — ask an admin to set one up for you." };
+  if (!salespersonPhone) return { success: false, error: "Your profile has no cell number on file. Ask your admin to add it on the Salespeople page." };
+  const callerNumber = salesCallerNumber();
+  if (!callerNumber) return { success: false, error: "The team's HavnLine calling number isn't set up yet. Ask your admin." };
   const leadPhone = toE164(business.phone);
   if (!leadPhone) return { success: false, error: "This business has no valid US phone number on file." };
 
@@ -53,7 +54,7 @@ export async function startCallAction(businessId: string): Promise<StartCallActi
   const { data: callRow, error: insertError } = await admin.from("calls").insert({ business_id: businessId, salesperson_id: userId, status: "queued" }).select().single();
   if (insertError || !callRow) return { success: false, error: insertError?.message || "Could not start the call." };
 
-  const result = await startBridgedCall({ callId: callRow.id, salespersonPhone, salespersonTwilioNumber: profile.twilio_phone_number, leadPhone });
+  const result = await startBridgedCall({ callId: callRow.id, salespersonPhone, callerNumber });
   if (!result.success) {
     await admin.from("calls").update({ status: "failed", logged_at: new Date().toISOString() }).eq("id", callRow.id);
     return { success: false, error: result.error };

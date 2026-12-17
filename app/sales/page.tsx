@@ -131,10 +131,10 @@ export default async function SalesTodayPage() {
                 {upNext.slice(0, 6).map((b) => (
                   <li key={b.id}>
                     <Link href={`/sales/businesses/${b.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-paper">
-                      <div className="flex w-[142px] shrink-0 items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium text-text-muted"><Clock className="h-3.5 w-3.5 text-text-faint" /> {b.slow.label}</div>
+                      <div className="hidden w-[142px] shrink-0 items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium text-text-muted sm:flex"><Clock className="h-3.5 w-3.5 text-text-faint" /> {b.slow.label}</div>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[14px] font-medium text-ink">{b.business_name}</div>
-                        <div className="mt-0.5 truncate text-[12.5px] text-text-faint">{[b.city, formatPhone(b.phone)].filter(Boolean).join(" · ")}</div>
+                        <div className="mt-0.5 truncate text-[12.5px] text-text-faint"><span className="font-medium text-text-muted sm:hidden">{b.slow.label} · </span>{[b.city, formatPhone(b.phone)].filter(Boolean).join(" · ")}</div>
                       </div>
                       <StatusBadge status={b.status} className="hidden sm:inline-flex" />
                     </Link>

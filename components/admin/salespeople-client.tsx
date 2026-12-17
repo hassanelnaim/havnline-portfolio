@@ -10,7 +10,6 @@ import {
   reactivateSalespersonAction,
   resetSalespersonPasswordAction,
 } from "@/app/actions/salespeople";
-import { provisionSalespersonNumberAction } from "@/app/actions/twilio-numbers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,7 +21,7 @@ import { useToast } from "@/components/ui/toast";
 import { formatPhone, initials, timeAgo } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export type SalespersonRow = DbProfile & { leadCount: number; customerCount: number; rank: DbRank | null; callsWeek: number; soldMonth: number; lastActive: string | null };
+export type SalespersonRow = DbProfile & { leadCount: number; customerCount: number; rank: DbRank | null; callsWeek: number; verifiedWeek: number; soldMonth: number; lastActive: string | null };
 
 function TempPassword({ email, password }: { email: string; password: string }) {
   const [copied, setCopied] = useState(false);
@@ -113,7 +112,7 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
     <div>
       <PageHeader
         title="Salespeople"
-        description={salespeople.length ? `${active} active${salespeople.length > active ? `, ${salespeople.length - active} deactivated` : ""}. Add people, set up their HavnLine numbers and reset passwords.` : "Add your sales team here."}
+        description={salespeople.length ? `${active} active${salespeople.length > active ? `, ${salespeople.length - active} deactivated` : ""}. Each person calls from their own cell through the team's HavnLine number, so every call is tracked.` : "Add your sales team here."}
         actions={<Button variant="brand" onClick={() => { setAdding(true); setCreated(null); setAddError(null); }} data-testid="add-salesperson"><UserPlus className="h-4 w-4" /> Add salesperson</Button>}
       />
 
@@ -123,7 +122,7 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
         <div className="grid gap-4 md:grid-cols-2">
           {salespeople.map((s) => (
             <div key={s.id} data-testid="salesperson-row" className={cn("rounded-2xl border border-border bg-card p-5 shadow-card", !s.is_active && "opacity-60")}>
-              <div className="flex items-start gap-3.5">
+              <div className="flex flex-wrap items-start gap-3.5">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[14px] font-semibold text-brand-dark">{initials(s.full_name)}</div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -138,9 +137,9 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
                 </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-4 divide-x divide-border-soft rounded-xl border border-border-soft bg-paper/50 text-center">
-                {[["Calls (7d)", s.callsWeek], ["Leads", s.leadCount], ["Customers", s.customerCount], ["Sold (month)", s.soldMonth]].map(([label, v]) => (
-                  <div key={label as string} className="px-2 py-2.5">
+              <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-soft bg-border-soft text-center sm:grid-cols-4">
+                {[["Calls (7d)", s.callsWeek], ["Verified (7d)", s.verifiedWeek], ["Leads", s.leadCount], ["Sold (month)", s.soldMonth]].map(([label, v]) => (
+                  <div key={label as string} className="bg-[#FAFBFC] px-2 py-2.5">
                     <div className="tabular font-display text-[18px] font-semibold text-ink">{(v as number).toLocaleString()}</div>
                     <div className="text-[11px] text-text-faint">{label}</div>
                   </div>
@@ -149,12 +148,10 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="text-[12.5px]">
-                  {s.twilio_phone_number ? (
-                    <span className="inline-flex items-center gap-1.5 text-text-muted"><Phone className="h-3.5 w-3.5 text-success" /> HavnLine number <span className="font-medium text-ink">{formatPhone(s.twilio_phone_number)}</span></span>
+                  {s.phone ? (
+                    <span className="inline-flex items-center gap-1.5 text-text-muted"><Phone className="h-3.5 w-3.5 text-success" /> Calls ring <span className="font-medium text-ink">{formatPhone(s.phone)}</span></span>
                   ) : (
-                    <Button size="sm" variant="outline" disabled={pending || !s.is_active || !s.phone} title={s.phone ? "" : "Add their cell number first"} onClick={() => rowAction(s, () => provisionSalespersonNumberAction(s.id), "HavnLine number set up")}>
-                      <Phone className="h-3.5 w-3.5" /> {busyId === s.id ? "Setting up…" : "Set up HavnLine number"}
-                    </Button>
+                    <span className="inline-flex items-center gap-1.5 text-warning"><Phone className="h-3.5 w-3.5" /> Add their cell number so they can call</span>
                   )}
                   {s.lastActive && <div className="mt-1 text-[11.5px] text-text-faint">Last call {timeAgo(s.lastActive)}</div>}
                 </div>

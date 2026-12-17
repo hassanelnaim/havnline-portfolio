@@ -7,7 +7,7 @@ const dayKey = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).f
 
 export interface ActivityPoint { created_at: string; salesperson_id: string | null; type: string; business_id: string }
 
-/** Calls (HavnLine and logged by hand) in the last `days` days, newest first. Salespeople only see their own leads' activity. */
+/** Calls placed through HavnLine in the last `days` days, newest first. Salespeople only see their own leads' activity. */
 export async function getRecentCallActivity(days: number, salespersonId?: string): Promise<ActivityPoint[]> {
   const supabase = createClient();
   const since = new Date(Date.now() - days * 86400000).toISOString();

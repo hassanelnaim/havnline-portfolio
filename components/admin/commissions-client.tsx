@@ -81,7 +81,34 @@ export function CommissionsClient({ commissions, businessNames, salespeople }: {
         {shown.length === 0 ? (
           <div className="p-10 text-center text-[13.5px] text-text-muted">Nothing here.</div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Phones: one card per commission. */}
+          <ul className="divide-y divide-border-soft md:hidden" data-testid="commission-cards">
+            {pendingShown.length > 0 && (
+              <li className="flex items-center gap-2 bg-paper/60 px-4 py-2.5 text-[12.5px] font-medium text-text-muted">
+                <input type="checkbox" checked={allPendingSelected} onChange={() => setSelected(allPendingSelected ? new Set() : new Set(pendingShown.map((c) => c.id)))} aria-label="Select all owed" /> Select all owed
+              </li>
+            )}
+            {shown.map((c) => (
+              <li key={c.id} className={cn("flex gap-3 px-4 py-3.5", selected.has(c.id) && "bg-brand-50")}>
+                <div className="w-4 pt-0.5">{c.status === "pending" && <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} aria-label="Select" />}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <Link href={`/admin/businesses/${c.business_id}`} className="truncate text-[14px] font-semibold text-ink">{businessNames[c.business_id] || "—"}</Link>
+                    <span className="tabular shrink-0 text-[14px] font-semibold text-ink">{formatCurrency(Number(c.amount))}</span>
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-text-muted">{salespeople[c.salesperson_id] || "—"} · {c.commission_number === 1 ? "1st" : "2nd"} paid month · {formatDate(c.eligible_date)}</div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium", c.status === "paid" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>
+                      {c.status === "paid" ? <CheckCircle2 className="h-3 w-3" /> : <Hourglass className="h-3 w-3" />}{c.status === "paid" ? `Paid ${formatDate(c.paid_date)}` : "Owed"}
+                    </span>
+                    {c.status === "pending" && <Button size="sm" variant="outline" onClick={() => markPaid([c.id])} disabled={busy}>Mark paid</Button>}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-[13.5px]">
               <thead>
                 <tr className="border-b border-border bg-paper/60 text-left text-[11px] font-semibold uppercase tracking-wide text-text-faint">
@@ -115,6 +142,7 @@ export function CommissionsClient({ commissions, businessNames, salespeople }: {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </div>

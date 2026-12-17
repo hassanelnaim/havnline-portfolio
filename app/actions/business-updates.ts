@@ -33,8 +33,8 @@ function revalidateAll(businessId: string) {
 }
 
 function friendly(message: string): string {
-  if (/Only an admin|counted one at a time|row-level security|42501/i.test(message)) {
-    return message.includes("Only an admin") ? message : "You can't make that change on this business.";
+  if (/Only an admin|Call them first|row-level security|42501/i.test(message)) {
+    return /Only an admin|Call them first/.test(message) ? message : "You can't make that change on this business.";
   }
   return message;
 }
@@ -57,21 +57,6 @@ async function start(businessId: string): Promise<{ c?: Awaited<ReturnType<typeo
   } catch (err) {
     return { fail: { success: false, error: errorMessage(err, "Please log in again.") } };
   }
-}
-
-export async function logCallAction(businessId: string, note: string): Promise<ActionResult> {
-  const { c, fail } = await start(businessId);
-  if (!c) return fail!;
-
-  const { data: business } = await c.supabase.from("businesses").select("call_attempts").eq("id", businessId).maybeSingle();
-  if (!business) return { success: false, error: "Business not found, or it isn't assigned to you." };
-
-  const err = await updateOne(c, businessId, { call_attempts: (business.call_attempts || 0) + 1, last_contacted: new Date().toISOString() });
-  if (err) return { success: false, error: err };
-
-  await logActivity(c, businessId, "call", (note || "").trim().slice(0, MAX_NOTE) || null);
-  revalidateAll(businessId);
-  return { success: true };
 }
 
 export async function addNoteAction(businessId: string, note: string): Promise<ActionResult> {

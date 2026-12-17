@@ -2,16 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import twilio from "twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readTwilioWebhook } from "@/lib/integrations/twilio";
-import { normalizePhone } from "@/lib/format";
+import { normalizePhone, toE164 } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST /api/webhooks/twilio/inbound
  *
- * A lead calls a salesperson's HavnLine number back (it's the number
- * that showed on their caller ID). Rings the salesperson's own phone,
- * and notes the call-back on the lead if we know who it is.
+ * Someone calls the team's shared HavnLine number. If it's a restaurant in
+ * the portfolio, it rings the salesperson assigned to that restaurant and
+ * notes the callback on the lead. Anyone else goes to TWILIO_SALES_FALLBACK_PHONE
+ * (the office), or hears a short message if that isn't set.
  */
 export async function POST(request: NextRequest) {
   const params = await readTwilioWebhook(request);
@@ -19,19 +20,25 @@ export async function POST(request: NextRequest) {
 
   const response = new twilio.twiml.VoiceResponse();
   const admin = createAdminClient();
-  const { data: profile } = await admin.from("profiles").select("id, phone, is_active").eq("twilio_phone_number", params.To || "").maybeSingle();
+  const from = normalizePhone(params.From || "");
 
-  if (!profile?.phone || !profile.is_active) {
-    response.say("Thanks for calling HavnLine. The person you're trying to reach isn't available. Please try again later.");
+  let ringPhone: string | null = null;
+  if (from.length === 10) {
+    const { data: lead } = await admin.from("businesses").select("id, assigned_to").or(`normalized_phone.eq.${from},phone.eq.+1${from}`).not("assigned_to", "is", null).limit(1).maybeSingle();
+    if (lead?.assigned_to) {
+      const { data: person } = await admin.from("profiles").select("phone, is_active").eq("id", lead.assigned_to).maybeSingle();
+      if (person?.is_active && toE164(person.phone)) {
+        ringPhone = toE164(person.phone);
+        await admin.from("activity_log").insert({ business_id: lead.id, salesperson_id: lead.assigned_to, type: "note", content: "They called the HavnLine number back. Forwarded to your phone." });
+      }
+    }
+  }
+  ringPhone = ringPhone || toE164(process.env.TWILIO_SALES_FALLBACK_PHONE);
+
+  if (!ringPhone) {
+    response.say("Thanks for calling HavnLine. We'll call you back shortly.");
     return new NextResponse(response.toString(), { headers: { "Content-Type": "text/xml" } });
   }
-
-  const from = normalizePhone(params.From || "");
-  if (from) {
-    const { data: lead } = await admin.from("businesses").select("id").eq("assigned_to", profile.id).eq("normalized_phone", from).limit(1).maybeSingle();
-    if (lead) await admin.from("activity_log").insert({ business_id: lead.id, salesperson_id: profile.id, type: "call", content: "The lead called back" });
-  }
-
-  response.dial({ timeout: 25 }, profile.phone);
+  response.dial({ timeout: 25 }, ringPhone);
   return new NextResponse(response.toString(), { headers: { "Content-Type": "text/xml" } });
 }

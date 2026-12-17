@@ -24,3 +24,6 @@ export const FUNNEL: { label: string; statuses: PipelineStatus[] }[] = [
   { label: "Trial", statuses: ["trial"] },
   { label: "Customer", statuses: CUSTOMER_STATUSES },
 ];
+
+/** Seconds a call has to last, after the restaurant answers, to count as a real contact. Matches public.contact_min_seconds() in the database. */
+export const CONTACT_MIN_SECONDS = 30;

@@ -46,7 +46,7 @@ export function BarChart({ bars, height = 120, ariaLabel, color = "#93B4F5", cur
         })}
       </div>
       <div className="mt-1.5 flex gap-[3px]">
-        {bars.map((b) => <div key={b.key} className={`flex-1 truncate text-center text-[10.5px] ${b.current ? "font-semibold text-text" : "text-text-faint"}`}>{b.label}</div>)}
+        {bars.map((b) => <div key={b.key} className={`flex min-w-0 flex-1 justify-center whitespace-nowrap text-[10.5px] ${b.current ? "font-semibold text-text" : "text-text-faint"}`}><span>{b.label}</span></div>)}
       </div>
     </div>
   );

@@ -219,10 +219,10 @@ export function ProgressionAdminClient({
   return (
     <Tabs defaultValue="ranks">
       <TabsList>
-        <TabsTrigger value="ranks"><Trophy className="h-4 w-4" /> Ranks</TabsTrigger>
-        <TabsTrigger value="milestones"><Award className="h-4 w-4" /> Milestones</TabsTrigger>
-        <TabsTrigger value="promotions"><Briefcase className="h-4 w-4" /> Promotions</TabsTrigger>
-        <TabsTrigger value="approvals"><Inbox className="h-4 w-4" /> Approvals {pendingApprovals.length > 0 && <span className="rounded-full bg-warning px-1.5 text-[11px] font-semibold text-white">{pendingApprovals.length}</span>}</TabsTrigger>
+        <TabsTrigger value="ranks"><Trophy className="hidden h-4 w-4 sm:block" /> Ranks</TabsTrigger>
+        <TabsTrigger value="milestones"><Award className="hidden h-4 w-4 sm:block" /> Milestones</TabsTrigger>
+        <TabsTrigger value="promotions"><Briefcase className="hidden h-4 w-4 sm:block" /> Promotions</TabsTrigger>
+        <TabsTrigger value="approvals"><Inbox className="hidden h-4 w-4 sm:block" /> Approvals {pendingApprovals.length > 0 && <span className="rounded-full bg-warning px-1.5 text-[11px] font-semibold text-white">{pendingApprovals.length}</span>}</TabsTrigger>
       </TabsList>
 
       <TabsContent value="ranks">

@@ -9,59 +9,25 @@ function getClient() {
   return twilio(sid, token);
 }
 
-/** Pulls a US area code out of a phone number, defaulting to Michigan's 248 if the number is unparsable (better a Michigan fallback than a crash). */
-function extractAreaCode(phone: string | null): string {
-  const digits = (phone || "").replace(/\D/g, "");
-  const tenDigit = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
-  if (tenDigit.length === 10) return tenDigit.slice(0, 3);
-  return "248";
-}
-
-export interface ProvisionNumberResult {
-  success: boolean;
-  phoneNumber?: string;
-  phoneSid?: string;
-  error?: string;
-}
-
 /**
- * Buys a real Twilio number for a salesperson, matched to their own
- * area code so it looks local to the prospects near them — never a
- * fake/display-only number. Falls back to any available US number if
- * their exact area code has none available right now.
+ * The one HavnLine number the whole sales team calls from. Restaurants see it
+ * on caller ID, and calls back to it are routed to the right salesperson.
+ * Set TWILIO_SALES_NUMBER to a number in the same Twilio account, e.g. +13135550100.
  */
-export async function provisionNumberForSalesperson(salespersonPhone: string | null): Promise<ProvisionNumberResult> {
-  const client = getClient();
-  if (!client) return { success: false, error: "Twilio is not configured (missing TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN)." };
+export function salesCallerNumber(): string | null {
+  const digits = (process.env.TWILIO_SALES_NUMBER || "").replace(/\D/g, "");
+  const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  return ten.length === 10 ? `+1${ten}` : null;
+}
 
-  const areaCode = extractAreaCode(salespersonPhone);
-
-  try {
-    let available = await client.availablePhoneNumbers("US").local.list({ areaCode: Number(areaCode), voiceEnabled: true, limit: 1 });
-
-    if (available.length === 0) {
-      // No numbers in that exact area code right now — better to get
-      // them a working number in a nearby-ish area than none at all.
-      available = await client.availablePhoneNumbers("US").local.list({ voiceEnabled: true, limit: 1 });
-    }
-
-    if (available.length === 0) {
-      return { success: false, error: "No Twilio numbers are currently available to purchase." };
-    }
-
-    const purchased = await client.incomingPhoneNumbers.create({
-      phoneNumber: available[0].phoneNumber,
-      friendlyName: "HavnLine Sales Portfolio salesperson line",
-      // A lead who calls this number back reaches the salesperson.
-      voiceUrl: `${SITE_URL}/api/webhooks/twilio/inbound`,
-      voiceMethod: "POST",
-    });
-
-    return { success: true, phoneNumber: purchased.phoneNumber, phoneSid: purchased.sid };
-  } catch (err) {
-    console.error("Twilio number provisioning failed:", err);
-    return { success: false, error: err instanceof Error ? err.message : "Could not provision a number." };
-  }
+/** Twilio's own wording is technical; say what to do instead. */
+export function explainTwilioError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  if (/not active|suspended|closed/i.test(msg)) return "The HavnLine Twilio account is suspended or closed, so calls can't go out. Your admin needs to check the Twilio account.";
+  if (/authenticat/i.test(msg)) return "HavnLine couldn't log in to Twilio. Your admin needs to check the Twilio settings.";
+  if (/not a valid phone number|invalid.*'To'/i.test(msg)) return "That phone number isn't valid.";
+  if (/unverified|trial account/i.test(msg)) return "The Twilio account is on a trial and can only call verified numbers. Your admin needs to upgrade it.";
+  return "The call couldn't be started. Try again in a minute.";
 }
 
 export interface StartCallResult {
@@ -72,24 +38,23 @@ export interface StartCallResult {
 
 /**
  * Bridges a real phone call: Twilio calls the salesperson's own cell
- * first; once they pick up, it dials the lead's number showing the
- * salesperson's assigned Twilio number as caller ID. Records the whole
- * bridged conversation for the transcript pipeline.
+ * first (from the shared HavnLine number); once they pick up, it dials
+ * the restaurant, showing the same HavnLine number. Twilio then reports
+ * whether the restaurant answered and for how long.
  */
 export async function startBridgedCall(input: {
   callId: string;
   salespersonPhone: string;
-  salespersonTwilioNumber: string;
-  leadPhone: string;
+  callerNumber: string;
 }): Promise<StartCallResult> {
   const client = getClient();
-  if (!client) return { success: false, error: "Twilio is not configured." };
+  if (!client) return { success: false, error: "Calling isn't set up yet. Your admin needs to add the Twilio settings." };
 
   try {
     const call = await client.calls.create({
       to: input.salespersonPhone,
-      from: input.salespersonTwilioNumber,
-      url: `${SITE_URL}/api/webhooks/twilio/bridge?callId=${input.callId}&leadPhone=${encodeURIComponent(input.leadPhone)}&callerId=${encodeURIComponent(input.salespersonTwilioNumber)}`,
+      from: input.callerNumber,
+      url: `${SITE_URL}/api/webhooks/twilio/bridge?callId=${input.callId}`,
       statusCallback: `${SITE_URL}/api/webhooks/twilio/call-status?callId=${input.callId}`,
       statusCallbackEvent: ["initiated", "ringing", "answered", "completed"],
       statusCallbackMethod: "POST",
@@ -97,7 +62,7 @@ export async function startBridgedCall(input: {
     return { success: true, callSid: call.sid };
   } catch (err) {
     console.error("Twilio call failed to start:", err);
-    return { success: false, error: err instanceof Error ? err.message : "Could not start the call." };
+    return { success: false, error: explainTwilioError(err) };
   }
 }
 

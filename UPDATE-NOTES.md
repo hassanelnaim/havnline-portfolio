@@ -1,3 +1,30 @@
+# HavnLine Sales Portfolio: Dec 17, 2026 update (verified calls)
+
+## What changed
+- **One shared HavnLine number for the whole team.** No more buying a Twilio number per salesperson.
+- **How a call works.** A salesperson presses Call, their own cell rings from the HavnLine number, and when they answer they're connected to the restaurant. The restaurant sees the HavnLine number.
+- **Contacted needs a real call.** A lead becomes Contacted only after a tracked call that the restaurant answered and that lasted at least 30 seconds. It moves there on its own.
+  - Salespeople can't mark Contacted (or Interested, Demo, Trial, Not interested) by hand on a lead nobody has talked to.
+  - They also can't log calls or change call counts. The database refuses it.
+- **Callbacks.** When a restaurant calls the HavnLine number back, it rings the salesperson assigned to that restaurant. Callers not in the portfolio go to `TWILIO_SALES_FALLBACK_PHONE` if you set it.
+- **Calls page.** Shows what happened with the restaurant: verified (and how long), answered but too short, no answer, or busy.
+
+## Setup
+1. **Fix the Twilio account.** The error "account ... is not active" means the Twilio account in Vercel is suspended or closed. Either reactivate it in the Twilio console, or put the main HavnLine app's `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` into the sales portfolio's Vercel settings.
+2. **Pick the team's calling number.**
+   - In that Twilio account, buy one local number, or use a spare one. Don't use a number a restaurant's AI receptionist answers.
+   - Under the number's Voice settings, set "A call comes in" to Webhook `https://<your sales site>/api/webhooks/twilio/inbound`, HTTP POST.
+3. **Set these in Vercel** (sales portfolio project → Settings → Environment Variables):
+   - `TWILIO_SALES_NUMBER`: that number, like `+13135550100`.
+   - `TWILIO_SALES_FALLBACK_PHONE` (optional): where calls from unknown numbers ring, like the office phone.
+   - `NEXT_PUBLIC_SITE_URL`: should already be set.
+
+   Then redeploy.
+4. **Run `lib/database/migrations/005_verified_calls.sql`** in the Supabase SQL Editor. It's safe to run more than once.
+5. **Check each salesperson's cell number.** Make sure each one has theirs on the Salespeople page, since that's the phone that rings.
+
+---
+
 # HavnLine Sales Portfolio: Dec 16, 2026 update
 
 ## Before you deploy

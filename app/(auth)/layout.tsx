@@ -3,7 +3,7 @@ import { LogoMark } from "@/components/brand/logo";
 
 const POINTS = [
   { icon: Clock, title: "Call at the right time", text: "Every lead shows when the restaurant is slow, so owners have time to talk." },
-  { icon: PhoneCall, title: "One tap to call", text: "Your phone rings, and you're connected from your HavnLine number." },
+  { icon: PhoneCall, title: "One tap to call", text: "Your own phone rings, then you're connected. Every call is tracked." },
   { icon: Trophy, title: "See your progress", text: "Ranks, milestones and commissions update as you close." },
 ];
 

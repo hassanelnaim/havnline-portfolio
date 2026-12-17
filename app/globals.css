@@ -8,6 +8,8 @@
   ::selection { background-color: #E9F0FE; }
   /* Numbers line up in tables and stat tiles. */
   .tabular { font-variant-numeric: tabular-nums; }
+  /* Grid columns can shrink, so wide content scrolls in its own box instead of widening the page on phones. */
+  .grid > * { min-width: 0; }
 }
 
 /* Edge's own password eye duplicates ours. */

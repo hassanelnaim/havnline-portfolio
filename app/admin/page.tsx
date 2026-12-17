@@ -97,7 +97,21 @@ export default async function AdminOverviewPage() {
           {team.length === 0 ? (
             <div className="p-5"><EmptyState icon={UserPlus} title="No salespeople yet" description="Add your first salesperson, then assign them leads." action={<Link href="/admin/salespeople" className="text-[13px] font-medium text-brand hover:underline">Add a salesperson</Link>} className="border-none py-6" /></div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <ul className="divide-y divide-border-soft border-t border-border sm:hidden">
+              {team.map((t, i) => (
+                <li key={t.person.id} className="flex items-center gap-3 px-5 py-3">
+                  <span className="tabular w-4 text-[12px] font-semibold text-text-faint">{i + 1}</span>
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand-dark">{initials(t.person.full_name)}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14px] font-medium text-ink">{t.person.full_name}</div>
+                    <div className="text-[12px] text-text-muted">{t.callsWeek} {t.callsWeek === 1 ? "call" : "calls"} · {t.leads.toLocaleString()} {t.leads === 1 ? "lead" : "leads"} · {t.trials} on trial</div>
+                  </div>
+                  <div className="text-right"><div className="tabular text-[16px] font-semibold text-ink">{t.soldMonth}</div><div className="text-[11px] text-text-faint">sold</div></div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-[13.5px]">
                 <thead><tr className="border-y border-border bg-paper/60 text-left text-[11px] font-semibold uppercase tracking-wide text-text-faint"><th className="px-5 py-2.5">Salesperson</th><th className="px-3 py-2.5 text-right">Calls (7d)</th><th className="px-3 py-2.5 text-right">Leads</th><th className="px-3 py-2.5 text-right">Trials</th><th className="px-5 py-2.5 text-right">Sold (month)</th></tr></thead>
                 <tbody>
@@ -119,6 +133,7 @@ export default async function AdminOverviewPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Section>
 

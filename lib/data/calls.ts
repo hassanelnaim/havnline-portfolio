@@ -14,6 +14,6 @@ export async function getAllCallsWithDetails() {
 /** One business's calls, newest first (a salesperson sees only their own, by row-level security). */
 export async function getCallsForBusiness(businessId: string) {
   const supabase = createClient();
-  const { data } = await supabase.from("calls").select("id, status, duration_seconds, created_at, transcript_status").eq("business_id", businessId).order("created_at", { ascending: false }).limit(20);
+  const { data } = await supabase.from("calls").select("id, status, duration_seconds, created_at, transcript_status, lead_status, lead_duration_seconds, verified").eq("business_id", businessId).order("created_at", { ascending: false }).limit(20);
   return data || [];
 }

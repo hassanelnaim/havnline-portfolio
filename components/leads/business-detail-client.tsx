@@ -4,14 +4,14 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Phone, Globe, MapPin, User, Calendar, ChevronDown, RotateCcw, Clock, ArrowLeft, StickyNote, PhoneCall,
-  CalendarClock, ArrowRightLeft, Check, Tag, Hash, Flag, Inbox, ShieldCheck, Loader2, PhoneOutgoing,
+  CalendarClock, ArrowRightLeft, Check, Tag, Hash, Flag, Inbox, ShieldCheck, PhoneOutgoing, BadgeCheck, PhoneMissed,
 } from "lucide-react";
 import type { DbBusiness, DbActivityLog, PipelineStatus, DbProfile } from "@/lib/database/types";
 import { PIPELINE_LABELS } from "@/lib/database/types";
-import { logCallAction, addNoteAction, scheduleFollowupAction, changeStatusAction, startTrialAction } from "@/app/actions/business-updates";
+import { addNoteAction, scheduleFollowupAction, changeStatusAction, startTrialAction } from "@/app/actions/business-updates";
 import { markFirstMonthCompleteAction, markSecondMonthCompleteAction, markPayingCustomerAction } from "@/app/actions/commissions";
 import { assignLeadsAction } from "@/app/actions/leads";
-import { SALESPERSON_STATUSES, CUSTOMER_STATUSES, CLOSED_STATUSES } from "@/lib/pipeline";
+import { SALESPERSON_STATUSES, CUSTOMER_STATUSES, CLOSED_STATUSES, CONTACT_MIN_SECONDS } from "@/lib/pipeline";
 import { CallButton } from "@/components/sales/call-button";
 import { SlowTimeCard } from "@/components/leads/slow-time-card";
 import type { SlowWindow, SlowStatus } from "@/lib/slowTimes";
@@ -55,9 +55,9 @@ function prettyContent(a: DbActivityLog): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export interface CallSummary { id: string; status: string; duration_seconds: number | null; created_at: string }
+export interface CallSummary { id: string; status: string; duration_seconds: number | null; created_at: string; lead_status?: string | null; lead_duration_seconds?: number | null; verified?: boolean }
 
-type Tab = "call" | "note" | "followup";
+type Tab = "note" | "followup";
 
 export function BusinessDetailClient({
   business, activity, isAdmin, calls = [], slowWindow, slowNow, salespeople = [],
@@ -72,9 +72,8 @@ export function BusinessDetailClient({
   const [showManualStatus, setShowManualStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<Tab>("call");
+  const [tab, setTab] = useState<Tab>("note");
   const [note, setNote] = useState("");
-  const [callNote, setCallNote] = useState("");
   const [followupDate, setFollowupDate] = useState(business.next_followup || "");
   const [followupNote, setFollowupNote] = useState("");
   const [demoDate, setDemoDate] = useState("");
@@ -100,7 +99,6 @@ export function BusinessDetailClient({
     });
   }
 
-  const handleLogCall = () => act(async () => { if (await run(() => logCallAction(business.id, callNote), "Call logged")) setCallNote(""); });
   const handleAddNote = () => note.trim() && act(async () => { if (await run(() => addNoteAction(business.id, note), "Note added")) setNote(""); });
   const handleScheduleFollowup = () => followupDate && act(async () => { if (await run(() => scheduleFollowupAction(business.id, followupDate, followupNote), `Follow-up set for ${formatDate(followupDate)}`)) setFollowupNote(""); });
   function handleChangeStatus(newStatus: PipelineStatus) {
@@ -190,11 +188,23 @@ export function BusinessDetailClient({
                 <div className="text-[13.5px] font-medium text-danger">Marked as {PIPELINE_LABELS[status]}</div>
                 <Button size="sm" variant="outline" className="mt-2.5" onClick={() => handleChangeStatus("new_lead")} disabled={busy}><RotateCcw className="h-3.5 w-3.5" /> Reopen this lead</Button>
               </div>
-            ) : status === "new_lead" ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <Button variant="brand" onClick={() => handleChangeStatus("contacted")} disabled={busy}>Mark as contacted</Button>
-                <span className="text-[12.5px] text-text-muted">Talked to them or left a message? Move them along.</span>
-              </div>
+            ) : status === "new_lead" || status === "no_response" ? (
+              isAdmin ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="brand" onClick={() => handleChangeStatus("contacted")} disabled={busy}>Mark as contacted</Button>
+                  <span className="text-[12.5px] text-text-muted">Salespeople can&apos;t do this by hand. It happens on its own after a verified call.</span>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-brand/20 bg-brand-50 px-4 py-3.5" data-testid="call-to-contact">
+                  <div className="flex items-start gap-2.5 text-[13.5px] text-brand-dark">
+                    <PhoneCall className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div><span className="font-semibold">Call them with the Call button.</span> When they pick up and you talk for {CONTACT_MIN_SECONDS} seconds or more, this lead moves to Contacted on its own.</div>
+                  </div>
+                  {status === "new_lead" && business.call_attempts > 0 && (
+                    <Button size="sm" variant="outline" className="mt-3" onClick={() => handleChangeStatus("no_response")} disabled={busy}>No luck after {business.call_attempts} {business.call_attempts === 1 ? "try" : "tries"}? Mark no response</Button>
+                  )}
+                </div>
+              )
             ) : status === "contacted" ? (
               <div className="flex flex-wrap gap-2">
                 <Button variant="brand" onClick={() => handleChangeStatus("interested")} disabled={busy}>They&apos;re interested</Button>
@@ -244,7 +254,7 @@ export function BusinessDetailClient({
           {/* One place to log what happened */}
           <section className="rounded-2xl border border-border bg-card shadow-card" data-testid="log-box">
             <div className="flex gap-1 border-b border-border px-3 pt-3" role="tablist">
-              {([["call", "Log a call", "Call", PhoneCall], ["note", "Add a note", "Note", StickyNote], ["followup", "Follow-up", "Follow-up", CalendarClock]] as const).map(([k, label, short, Icon]) => (
+              {([["note", "Add a note", "Note", StickyNote], ["followup", "Follow-up", "Follow-up", CalendarClock]] as const).map(([k, label, short, Icon]) => (
                 <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} data-tab={k}
                   className={cn("-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 pb-2.5 pt-1.5 text-[13px] font-medium transition-colors", tab === k ? "border-brand text-brand" : "border-transparent text-text-muted hover:text-text")}>
                   <Icon className="h-4 w-4" /> <span className="hidden sm:inline">{label}</span><span className="sm:hidden">{short}</span>
@@ -252,16 +262,6 @@ export function BusinessDetailClient({
               ))}
             </div>
             <div className="p-5">
-              {tab === "call" && (
-                <div className="space-y-2.5">
-                  <Label htmlFor="call-note">Called from your own phone? Log it here.</Label>
-                  <Textarea id="call-note" rows={3} placeholder="What happened on the call?" value={callNote} onChange={(e) => setCallNote(e.target.value)} />
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[12.5px] text-text-faint">{business.call_attempts} {business.call_attempts === 1 ? "call" : "calls"} so far{isAdmin ? "" : ". HavnLine calls are logged for you."}</span>
-                    <Button variant="brand" size="sm" onClick={handleLogCall} disabled={busy}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Phone className="h-3.5 w-3.5" />} Log call</Button>
-                  </div>
-                </div>
-              )}
               {tab === "note" && (
                 <div className="space-y-2.5">
                   <Label htmlFor="note">Note</Label>
@@ -352,7 +352,7 @@ export function BusinessDetailClient({
               <DetailRow icon={Globe} label="Website">{business.website ? <a href={hrefUrl(business.website)} target="_blank" rel="noopener noreferrer" className="text-brand hover:underline">{displayUrl(business.website)}</a> : "—"}</DetailRow>
               <DetailRow icon={MapPin} label="Address">{fullAddress || "—"}</DetailRow>
               <DetailRow icon={Tag} label="Type">{business.industry || "—"}</DetailRow>
-              <DetailRow icon={PhoneOutgoing} label="Last contact">{business.last_contacted ? `${timeAgo(business.last_contacted)} · ${business.call_attempts} ${business.call_attempts === 1 ? "call" : "calls"}` : "Never contacted"}</DetailRow>
+              <DetailRow icon={PhoneOutgoing} label="Calls">{business.call_attempts ? `${business.call_attempts} ${business.call_attempts === 1 ? "call" : "calls"}${business.last_contacted ? ` · last answered ${timeAgo(business.last_contacted)}` : ", none answered yet"}` : "Not called yet"}</DetailRow>
               <DetailRow icon={CalendarClock} label="Next follow-up">{business.next_followup ? formatDate(business.next_followup) : "None scheduled"}</DetailRow>
               {(business.trial_start || business.trial_end) && <DetailRow icon={Calendar} label="Trial">{formatDate(business.trial_start)} to {formatDate(business.trial_end)}</DetailRow>}
               {business.priority !== "normal" && <DetailRow icon={Flag} label="Priority">{business.priority === "high" ? "High" : "Low"}</DetailRow>}
@@ -361,17 +361,28 @@ export function BusinessDetailClient({
             </div>
           </Section>
 
-          <Section title="HavnLine calls" icon={PhoneCall} testId="calls-card">
+          <Section title="Calls" icon={PhoneCall} description={calls.some((c) => c.verified) ? "Verified: they answered and you talked 30+ seconds." : undefined} testId="calls-card">
             {calls.length === 0 ? (
-              <p className="text-[13.5px] text-text-muted">{isAdmin ? "No calls placed through HavnLine yet." : "No HavnLine calls yet. Press Call at the top to ring them from your HavnLine number."}</p>
+              <p className="text-[13.5px] text-text-muted">{isAdmin ? "No calls placed through HavnLine yet." : `No calls yet. Press Call at the top: your phone rings, then you're connected to them. Calls they answer for ${CONTACT_MIN_SECONDS}+ seconds count as verified.`}</p>
             ) : (
               <ul className="space-y-2" data-testid="recent-calls">
-                {calls.slice(0, 6).map((c) => (
-                  <li key={c.id} className="flex items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2 text-[12.5px]">
-                    <span className="text-text">{formatDateTime(c.created_at)}</span>
-                    <span className={cn("font-medium", c.status === "completed" ? "text-success" : "text-text-muted")}>{c.status.replace("-", " ")}{c.duration_seconds ? ` · ${formatDuration(c.duration_seconds)}` : ""}</span>
-                  </li>
-                ))}
+                {calls.slice(0, 6).map((c) => {
+                  const outcome = c.verified
+                    ? { text: `Talked ${formatDuration(c.lead_duration_seconds)}`, cls: "text-success", icon: BadgeCheck }
+                    : c.lead_status === "answered"
+                      ? { text: `Answered ${formatDuration(c.lead_duration_seconds) || "0s"} (too short)`, cls: "text-warning", icon: PhoneCall }
+                      : c.lead_status
+                        ? { text: c.lead_status === "no-answer" ? "No answer" : c.lead_status === "busy" ? "Busy" : "Didn't connect", cls: "text-text-muted", icon: PhoneMissed }
+                        : ["queued", "initiated", "ringing", "in-progress"].includes(c.status)
+                          ? { text: "In progress", cls: "text-brand", icon: PhoneOutgoing }
+                          : { text: "You didn't pick up", cls: "text-text-muted", icon: PhoneMissed };
+                  return (
+                    <li key={c.id} className="flex items-center justify-between gap-3 rounded-lg bg-paper px-3 py-2 text-[12.5px]" data-testid="call-item">
+                      <span className="text-text">{formatDateTime(c.created_at)}</span>
+                      <span className={cn("inline-flex items-center gap-1 font-medium", outcome.cls)}><outcome.icon className="h-3.5 w-3.5" />{outcome.text}</span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Section>

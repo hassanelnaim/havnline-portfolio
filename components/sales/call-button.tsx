@@ -6,7 +6,7 @@ import { startCallAction } from "@/app/actions/calls";
 import { cn } from "@/lib/utils";
 
 /**
- * Rings the salesperson's phone, then connects them to the lead from their HavnLine number.
+ * Rings the salesperson's own phone, then connects them to the lead through the team's HavnLine number, so the call is tracked.
  * "large" sits in a lead's header; "compact" fits a row in a list.
  */
 export function CallButton({ businessId, size = "large", className }: { businessId: string; size?: "large" | "compact"; className?: string }) {
