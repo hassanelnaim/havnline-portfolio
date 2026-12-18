@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { UserPlus, Pencil, KeyRound, Phone, PowerOff, Power, Copy, Check, Users } from "lucide-react";
 import type { DbProfile, DbRank } from "@/lib/database/types";
 import {
@@ -126,7 +127,7 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[14px] font-semibold text-brand-dark">{initials(s.full_name)}</div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-[15.5px] font-semibold text-ink">{s.full_name}</span>
+                    <Link href={`/admin/salespeople/${s.id}`} className="truncate text-[15.5px] font-semibold text-ink hover:text-brand" data-testid="open-person">{s.full_name}</Link>
                     {s.is_active ? <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">Active</span> : <span className="rounded-full bg-paper px-2 py-0.5 text-[11px] font-medium text-text-muted">Deactivated</span>}
                   </div>
                   <div className="mt-0.5 truncate text-[12.5px] text-text-muted">{s.email}{s.phone ? ` · ${formatPhone(s.phone)}` : ""}</div>
@@ -165,6 +166,7 @@ export function SalespeopleClient({ salespeople }: { salespeople: SalespersonRow
                   )}
                 </div>
               </div>
+              <Link href={`/admin/salespeople/${s.id}`} className="mt-3 flex items-center justify-center rounded-lg border border-border py-2 text-[12.5px] font-medium text-text hover:bg-paper">Open {s.full_name.split(" ")[0]}&apos;s page: leads, calls, commissions, their view</Link>
               {rowError?.id === s.id && <div className="mt-2 text-[12.5px] text-danger" data-testid="row-error">{rowError.message}</div>}
             </div>
           ))}

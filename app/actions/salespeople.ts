@@ -4,7 +4,8 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
-import { toE164 } from "@/lib/format";
+import { toE164, formatCurrency } from "@/lib/format";
+import { logAudit } from "@/lib/audit";
 
 export interface ActionResult {
   success: boolean;
@@ -18,6 +19,11 @@ function temporaryPassword(): string {
   let out = "";
   for (const b of randomBytes(12)) out += alphabet[b % alphabet.length];
   return out + "-7a";
+}
+
+/** The admin making the change, for the activity log. */
+async function actor(): Promise<string> {
+  return (await requireAdmin()).userId;
 }
 
 async function guard(): Promise<ActionResult | null> {
@@ -57,6 +63,7 @@ export async function createSalespersonAction(input: { fullName: string; email: 
     return { success: false, error: profileError.message };
   }
 
+  await logAudit({ actorId: await actor(), action: "salesperson.create", summary: `Added salesperson ${fullName} (${email})` });
   revalidatePath("/admin/salespeople");
   return { success: true, tempPassword };
 }
@@ -70,6 +77,8 @@ async function setActive(id: string, isActive: boolean): Promise<ActionResult> {
   const { data, error } = await admin.from("profiles").update({ is_active: isActive }).eq("id", id).eq("role", "salesperson").select("id");
   if (error) return { success: false, error: error.message };
   if (!data?.length) return { success: false, error: "Salesperson not found." };
+  const { data: p } = await admin.from("profiles").select("full_name").eq("id", id).maybeSingle();
+  await logAudit({ actorId: await actor(), action: isActive ? "salesperson.reactivate" : "salesperson.deactivate", summary: `${isActive ? "Reactivated" : "Deactivated"} ${p?.full_name || "a salesperson"}`, salespersonId: id });
 
   // A deactivated user's next page load or action is refused (lib/auth/guards.ts,
   // the layouts and the database rules all check is_active).
@@ -86,8 +95,11 @@ export async function reactivateSalespersonAction(id: string): Promise<ActionRes
   return setActive(id, true);
 }
 
-/** Name and phone. Their login email isn't changed here. */
-export async function updateSalespersonAction(id: string, input: { fullName: string; phone: string }): Promise<ActionResult> {
+/**
+ * Name, cell, and optionally login email and a custom commission amount
+ * (per paid month; null goes back to their rank's amount).
+ */
+export async function updateSalespersonAction(id: string, input: { fullName: string; phone: string; email?: string; commissionOverride?: number | null }): Promise<ActionResult> {
   const denied = await guard();
   if (denied) return denied;
   if (!isUuid(id)) return { success: false, error: "Salesperson not found." };
@@ -96,13 +108,34 @@ export async function updateSalespersonAction(id: string, input: { fullName: str
   if (!fullName) return { success: false, error: "Name is required." };
   const phone = toE164(input.phone);
   if ((input.phone || "").trim() && !phone) return { success: false, error: "Enter a 10-digit US phone number." };
+  const email = input.email !== undefined ? input.email.trim().toLowerCase() : undefined;
+  if (email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { success: false, error: "Enter a valid email." };
+  const override = input.commissionOverride;
+  if (override !== undefined && override !== null && (!Number.isFinite(override) || override < 0 || override > 100000)) return { success: false, error: "Commission must be between $0 and $100,000." };
 
   const admin = createAdminClient();
-  const { data, error } = await admin.from("profiles").update({ full_name: fullName, phone }).eq("id", id).eq("role", "salesperson").select("id");
+  const { data: before } = await admin.from("profiles").select("full_name, email, phone, commission_override, role").eq("id", id).maybeSingle();
+  if (!before || before.role !== "salesperson") return { success: false, error: "Salesperson not found." };
+
+  if (email !== undefined && email !== before.email) {
+    const { error: authError } = await admin.auth.admin.updateUserById(id, { email, email_confirm: true });
+    if (authError) return { success: false, error: /already|registered|exists/i.test(authError.message) ? "Someone else already uses that email." : authError.message };
+  }
+  const patch: Record<string, unknown> = { full_name: fullName, phone };
+  if (email !== undefined) patch.email = email;
+  if (override !== undefined) patch.commission_override = override === null ? null : Math.round(override * 100) / 100;
+  const { error } = await admin.from("profiles").update(patch).eq("id", id).eq("role", "salesperson");
   if (error) return { success: false, error: error.message };
-  if (!data?.length) return { success: false, error: "Salesperson not found." };
+
+  const changes: string[] = [];
+  if (before.full_name !== fullName) changes.push(`name to ${fullName}`);
+  if ((before.phone || null) !== phone) changes.push(`cell to ${phone || "none"}`);
+  if (email !== undefined && email !== before.email) changes.push(`login email to ${email}`);
+  if (override !== undefined && (before.commission_override === null ? null : Number(before.commission_override)) !== override) changes.push(override === null ? "commission back to their rank's amount" : `commission to ${formatCurrency(override)} per paid month`);
+  if (changes.length) await logAudit({ actorId: await actor(), action: "salesperson.update", summary: `Changed ${before.full_name}'s ${changes.join(", ")}`, salespersonId: id });
 
   revalidatePath("/admin/salespeople");
+  revalidatePath(`/admin/salespeople/${id}`);
   return { success: true };
 }
 
@@ -119,5 +152,6 @@ export async function resetSalespersonPasswordAction(id: string): Promise<Action
   const tempPassword = temporaryPassword();
   const { error } = await admin.auth.admin.updateUserById(id, { password: tempPassword });
   if (error) return { success: false, error: error.message };
+  await logAudit({ actorId: await actor(), action: "salesperson.password", summary: "Reset a salesperson's password", salespersonId: id });
   return { success: true, tempPassword };
 }

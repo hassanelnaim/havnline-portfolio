@@ -18,8 +18,14 @@ export interface SlowWindow {
   reason: string;
 }
 
-interface DefaultRule {
-  match: RegExp;
+/**
+ * A best-time default for a type of business. Rules are tried in order and
+ * the first whose keywords appear in the lead's "industry" wins; a rule with
+ * no keywords catches everything else. Admins edit these in Settings.
+ */
+export interface SlowRule {
+  label: string;
+  keywords: string[];
   start: string;
   end: string;
   days: number[];
@@ -28,16 +34,22 @@ interface DefaultRule {
 
 const MON_FRI = [1, 2, 3, 4, 5];
 
-/** First match wins. Plain words from the industry column, case-insensitive. */
-export const DEFAULT_RULES: DefaultRule[] = [
-  { match: /restaurant|food|pizza|coney|diner|cafe|café|grill|bar\b|pub|bakery|deli|wings|burger|taco|sushi|chinese|thai|indian|mexican|bbq|kitchen|catering/i, start: "14:00", end: "16:30", days: [1, 2, 3, 4], reason: "Restaurants: between lunch and dinner, Monday to Thursday" },
-  { match: /salon|barber|spa|nail|beauty|lash|brow|tattoo/i, start: "10:00", end: "12:00", days: [2, 3, 4], reason: "Salons and barbers: weekday mornings, Tuesday to Thursday" },
-  { match: /auto|mechanic|tire|collision|car wash|oil change|body shop/i, start: "13:00", end: "15:00", days: MON_FRI, reason: "Auto shops: early afternoon on weekdays" },
-  { match: /dental|dentist|medical|clinic|chiro|doctor|physio|therapy|vet|optometr/i, start: "13:00", end: "14:00", days: MON_FRI, reason: "Offices: right after lunch on weekdays" },
-  { match: /retail|store|shop|boutique|florist|gift/i, start: "10:00", end: "11:30", days: MON_FRI, reason: "Shops: weekday mornings, before the lunch crowd" },
+export const DEFAULT_RULES: SlowRule[] = [
+  { label: "Restaurants", keywords: ["restaurant", "food", "pizza", "coney", "diner", "cafe", "café", "grill", "bar", "pub", "bakery", "deli", "wings", "burger", "taco", "sushi", "chinese", "thai", "indian", "mexican", "bbq", "kitchen", "catering"], start: "14:00", end: "16:30", days: [1, 2, 3, 4], reason: "Restaurants: between lunch and dinner, Monday to Thursday" },
+  { label: "Salons and barbers", keywords: ["salon", "barber", "spa", "nail", "beauty", "lash", "brow", "tattoo"], start: "10:00", end: "12:00", days: [2, 3, 4], reason: "Salons and barbers: weekday mornings, Tuesday to Thursday" },
+  { label: "Auto shops", keywords: ["auto", "mechanic", "tire", "collision", "car wash", "oil change", "body shop"], start: "13:00", end: "15:00", days: MON_FRI, reason: "Auto shops: early afternoon on weekdays" },
+  { label: "Offices", keywords: ["dental", "dentist", "medical", "clinic", "chiro", "doctor", "physio", "therapy", "vet", "optometr"], start: "13:00", end: "14:00", days: MON_FRI, reason: "Offices: right after lunch on weekdays" },
+  { label: "Shops", keywords: ["retail", "store", "shop", "boutique", "florist", "gift"], start: "10:00", end: "11:30", days: MON_FRI, reason: "Shops: weekday mornings, before the lunch crowd" },
+  { label: "Everything else", keywords: [], start: "10:00", end: "11:30", days: MON_FRI, reason: "Weekday mornings, after the morning rush" },
 ];
 
-const FALLBACK: Omit<DefaultRule, "match"> = { start: "10:00", end: "11:30", days: MON_FRI, reason: "Weekday mornings, after the morning rush" };
+/** Whole-word-ish match: "bar" matches "Bar & Grill" but not "barber". */
+function hasKeyword(industry: string, keyword: string): boolean {
+  const k = keyword.trim().toLowerCase();
+  if (!k) return false;
+  const esc = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z])${esc}`, "i").test(industry);
+}
 
 /** The main time zone of each state. States split across zones get the one most of their people live in. */
 const STATE_TZ: Record<string, string> = {
@@ -71,9 +83,10 @@ export function timezoneForState(state: string | null | undefined): string {
   return (code && STATE_TZ[code]) || HOME_TZ;
 }
 
-export function defaultSlowWindow(industry: string | null | undefined): Omit<DefaultRule, "match"> {
-  const rule = DEFAULT_RULES.find((r) => r.match.test(industry || ""));
-  return rule ? { start: rule.start, end: rule.end, days: rule.days, reason: rule.reason } : FALLBACK;
+export function defaultSlowWindow(industry: string | null | undefined, rules: SlowRule[] = DEFAULT_RULES): { start: string; end: string; days: number[]; reason: string } {
+  const text = industry || "";
+  const rule = rules.find((r) => r.keywords.some((k) => hasKeyword(text, k))) || rules.find((r) => r.keywords.length === 0) || DEFAULT_RULES[DEFAULT_RULES.length - 1];
+  return { start: rule.start, end: rule.end, days: rule.days, reason: rule.reason };
 }
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)/;
@@ -89,14 +102,14 @@ export function slowWindowFor(b: {
   slow_start?: string | null;
   slow_end?: string | null;
   slow_days?: number[] | null;
-}): SlowWindow {
+}, rules?: SlowRule[]): SlowWindow {
   const timezone = b.timezone || timezoneForState(b.state);
   const own = b.slow_start && b.slow_end && HHMM.test(b.slow_start) && HHMM.test(b.slow_end) && toMinutes(b.slow_end) > toMinutes(b.slow_start);
   if (own) {
     const days = (b.slow_days && b.slow_days.length ? b.slow_days : MON_FRI).filter((d) => d >= 0 && d <= 6);
     return { start: b.slow_start!.slice(0, 5), end: b.slow_end!.slice(0, 5), days, timezone, isDefault: false, reason: "Set for this business" };
   }
-  const d = defaultSlowWindow(b.industry);
+  const d = defaultSlowWindow(b.industry, rules);
   return { ...d, timezone, isDefault: true };
 }
 

@@ -1,7 +1,16 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { PhoneMissed, ChevronDown, FileText, BadgeCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { PhoneMissed, ChevronDown, FileText, BadgeCheck, Download, ShieldCheck } from "lucide-react";
+import { overrideCallVerifiedAction } from "@/app/actions/calls";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { useToast } from "@/components/ui/toast";
+import { toCsv, downloadCsv } from "@/lib/csv";
+import { officeToday } from "@/lib/format";
 import { RefreshTranscriptButton } from "@/components/admin/refresh-transcript-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatDateTime, formatDuration, timeAgo } from "@/lib/format";
@@ -21,6 +30,8 @@ export interface CallRow {
   lead_status: string | null;
   lead_duration_seconds: number | null;
   verified: boolean;
+  auto_verified: boolean | null;
+  override_reason: string | null;
   businesses: { business_name: string; phone: string | null } | null;
   profiles: { full_name: string } | null;
 }
@@ -63,6 +74,35 @@ function Transcript({ call }: { call: CallRow }) {
 }
 
 export function CallsClient({ calls }: { calls: CallRow[] }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [, startTransition] = useTransition();
+  const [overriding, setOverriding] = useState<CallRow | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  function saveOverride() {
+    if (!overriding) return;
+    setBusy(true);
+    setErr(null);
+    const target = !overriding.verified;
+    startTransition(async () => {
+      const r = await overrideCallVerifiedAction(overriding.id, target, reason);
+      setBusy(false);
+      if (!r.success) return setErr(r.error || "Couldn't change it.");
+      toast.success(target ? "Call marked verified" : "Call marked not verified");
+      setOverriding(null);
+      setReason("");
+      router.refresh();
+    });
+  }
+  function exportCsv(rows: CallRow[]) {
+    downloadCsv(`havnline-calls-${officeToday()}.csv`, toCsv(
+      ["When", "Salesperson", "Lead", "Lead phone", "Result", "Talk time (seconds)", "Verified", "Admin note"],
+      rows.map((c) => [formatDateTime(c.created_at), c.profiles?.full_name, c.businesses?.business_name, c.businesses?.phone, outcome(c).label, c.lead_duration_seconds ?? 0, c.verified ? "Yes" : "No", c.override_reason])
+    ));
+  }
   const [person, setPerson] = useState("all");
   const [status, setStatus] = useState("all");
   const people = useMemo(() => Array.from(new Map(calls.filter((c) => c.salesperson_id).map((c) => [c.salesperson_id!, c.profiles?.full_name || "Unknown"])).entries()), [calls]);
@@ -84,8 +124,23 @@ export function CallsClient({ calls }: { calls: CallRow[] }) {
           <option value="verified">Verified (30s+)</option>
           <option value="missed">Not verified</option>
         </select>
-        <span className="ml-auto self-center text-[12.5px] text-text-muted">Last {calls.length} calls</span>
+        <Button size="sm" variant="outline" className="ml-auto h-9" onClick={() => exportCsv(shown)} disabled={shown.length === 0} data-testid="export-calls"><Download className="h-4 w-4" /> CSV</Button>
       </div>
+
+      <Dialog open={!!overriding} onOpenChange={(o) => !o && setOverriding(null)}>
+        <DialogContent>
+          <DialogTitle className="font-display text-[17px] font-semibold text-ink">{overriding?.verified ? "Mark this call not verified?" : "Mark this call verified?"}</DialogTitle>
+          <DialogDescription className="mt-1 text-[13px] text-text-muted">
+            {overriding?.verified ? "It stops counting as a real contact. The lead's status isn't changed." : "It counts as a real contact. If the lead is still New, it moves to Contacted."}
+          </DialogDescription>
+          <div className="mt-4"><Label htmlFor="why">Why</Label><Input id="why" className="mt-1.5" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Talked 25s and booked a demo" data-testid="override-reason" /></div>
+          {err && <p className="mt-3 text-[12.5px] text-danger">{err}</p>}
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setOverriding(null)}>Cancel</Button>
+            <Button variant="brand" onClick={saveOverride} disabled={busy || !reason.trim()} data-testid="save-override">Save</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <div className="mt-3 divide-y divide-border-soft overflow-hidden rounded-2xl border border-border bg-card shadow-card">
         {shown.length === 0 && <div className="p-10 text-center text-[13.5px] text-text-muted">No calls match.</div>}
@@ -105,6 +160,12 @@ export function CallsClient({ calls }: { calls: CallRow[] }) {
               <div className="mt-3 space-y-2.5">
                 {call.recording_url && <audio controls preload="none" src={`/api/admin/recordings/${call.id}`} className="h-9 w-full max-w-md" />}
                 <Transcript call={call} />
+                {call.override_reason && <div className="rounded-lg bg-paper px-3 py-2 text-[12.5px] text-text-muted"><span className="font-medium text-ink">Changed by an admin:</span> {call.override_reason}</div>}
+                {call.lead_status && (
+                  <button onClick={() => { setOverriding(call); setReason(""); setErr(null); }} className="inline-flex items-center gap-1 text-[12px] font-medium text-text-faint hover:text-ink" data-testid="override-call">
+                    <ShieldCheck className="h-3.5 w-3.5" /> {call.verified ? "Mark not verified" : "Mark verified"}
+                  </button>
+                )}
               </div>
             </div>
           );

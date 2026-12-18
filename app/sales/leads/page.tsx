@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentProfile } from "@/lib/supabase/profile";
 import { getMyBusinesses } from "@/lib/data/businesses";
 import { inCallOrder } from "@/lib/data/callOrder";
+import { getSettings } from "@/lib/settings";
 import { officeToday } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page";
 import { MyLeadsClient, type MyLeadRow } from "@/components/sales/my-leads-client";
@@ -13,7 +14,7 @@ export default async function SalesLeadsPage({ searchParams }: { searchParams: {
   const profile = await getCurrentProfile();
   if (!profile) redirect("/login");
 
-  const rows: MyLeadRow[] = inCallOrder(await getMyBusinesses(profile.id)).map((b) => ({
+  const rows: MyLeadRow[] = inCallOrder(await getMyBusinesses(profile.id), new Date(), (await getSettings()).slowRules).map((b) => ({
     id: b.id,
     business_name: b.business_name,
     phone: b.phone,

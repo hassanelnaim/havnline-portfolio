@@ -1,3 +1,30 @@
+# HavnLine Sales Portfolio: Dec 18, 2026 update (full admin)
+
+## Before you deploy
+- Run `lib/database/migrations/006_admin_controls.sql` in the Supabase SQL Editor, after 005. It's safe to run more than once.
+- No new Vercel settings. `TWILIO_SALES_NUMBER` and `TWILIO_SALES_FALLBACK_PHONE` are now optional backups: set the number and backup phone in **Settings → Calling** instead.
+
+## New in the admin
+- **Settings → Calling**
+  - See whether the Twilio account is active, and its balance.
+  - Get a number by area code. If that area code is sold out, nearby codes are offered.
+  - Change the number: the new one is set up first, then the old one is released.
+  - Use a number already in the Twilio account.
+  - Ring any phone with a test call.
+  - Set how many seconds a call needs to count as verified, and a backup phone for callers who aren't leads.
+- **Settings → Commission:** the default amount per paid month.
+- **Settings → Best times:** edit the default best time to call for each type of business.
+- **Settings → Admins:** add admins (same powers as you), reset their passwords, deactivate them. You can't deactivate yourself or the last admin.
+- **Salesperson pages:** their Today page as they see it (read-only), their leads, calls, commissions and activity. Edit their name, cell and login email, give them a custom commission amount, reset their password, deactivate them.
+- **Leads:** add one by hand, edit any detail, delete from the lead's page, export the list to CSV.
+- **Calls:** filter by salesperson and dates, and export to CSV. Change a call's verified result with a reason. Marking it verified moves a New lead to Contacted.
+- **Commissions:** change an amount, undo "paid", delete, add a one-off bonus, export to CSV.
+- **Progression:** edit milestones and promotions. A new Rewards tab is where you approve and pay milestone rewards.
+- **Activity:** every call, status change, note and follow-up, plus every change an admin made, with filters.
+- **Reports:** calls, verified calls, new contacts, demos, trials, sales and commission per salesperson for any date range, with CSV.
+
+---
+
 # HavnLine Sales Portfolio: Dec 17, 2026 update (verified calls)
 
 ## What changed

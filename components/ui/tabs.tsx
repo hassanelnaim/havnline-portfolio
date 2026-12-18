@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 const Tabs = TabsPrimitive.Root;
 const TabsList = React.forwardRef<React.ElementRef<typeof TabsPrimitive.List>, React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>>(({ className, ...props }, ref) => (
-  <TabsPrimitive.List ref={ref} className={cn("-mx-4 mb-5 flex items-center gap-0.5 overflow-x-auto border-b border-border px-4 [scrollbar-width:none] sm:mx-0 sm:gap-1.5 sm:px-0", className)} {...props} />
+  <TabsPrimitive.List ref={ref} className={cn("mb-5 flex flex-wrap items-center gap-x-0.5 border-b border-border sm:gap-x-1.5", className)} {...props} />
 ));
 TabsList.displayName = TabsPrimitive.List.displayName;
 const TabsTrigger = React.forwardRef<React.ElementRef<typeof TabsPrimitive.Trigger>, React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>>(({ className, ...props }, ref) => (

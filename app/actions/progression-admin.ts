@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin as guardAdmin, isUuid } from "@/lib/auth/guards";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { ActionResult } from "./salespeople";
+import { logAudit } from "@/lib/audit";
 import type { MilestoneRequirementType, RewardType } from "@/lib/database/types";
 
 async function requireAdmin(): Promise<string> {
@@ -31,7 +32,8 @@ export interface RankInput {
 }
 
 export async function createRankAction(input: RankInput): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
 
   if (!text(input.name, 80)) return { success: false, error: "Give the rank a name." };
   const admin = createAdminClient();
@@ -42,12 +44,15 @@ export async function createRankAction(input: RankInput): Promise<ActionResult> 
   });
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/ranks");
+  await logAudit({ actorId: adminId, action: "progression.createRank", summary: `Added rank ${text(input.name, 60)}`, salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function updateRankAction(id: string, input: RankInput): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
@@ -58,19 +63,24 @@ export async function updateRankAction(id: string, input: RankInput): Promise<Ac
   }).eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/ranks");
+  await logAudit({ actorId: adminId, action: "progression.updateRank", summary: `Edited rank ${text(input.name, 60)}`, salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function deleteRankAction(id: string): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
   const { error } = await admin.from("ranks").delete().eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/ranks");
+  await logAudit({ actorId: adminId, action: "progression.deleteRank", summary: "Deleted a rank", salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
@@ -90,7 +100,8 @@ export interface MilestoneInput {
 }
 
 export async function createMilestoneAction(input: MilestoneInput): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
 
   const admin = createAdminClient();
   const { error } = await admin.from("milestones").insert({
@@ -101,12 +112,15 @@ export async function createMilestoneAction(input: MilestoneInput): Promise<Acti
   });
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/milestones");
+  await logAudit({ actorId: adminId, action: "progression.createMilestone", summary: `Added milestone ${text(input.name, 60)}`, salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function updateMilestoneAction(id: string, input: MilestoneInput): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
@@ -118,31 +132,39 @@ export async function updateMilestoneAction(id: string, input: MilestoneInput): 
   }).eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/milestones");
+  await logAudit({ actorId: adminId, action: "progression.updateMilestone", summary: `Edited milestone ${text(input.name, 60)}`, salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function deleteMilestoneAction(id: string): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
   const { error } = await admin.from("milestones").delete().eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/milestones");
+  await logAudit({ actorId: adminId, action: "progression.deleteMilestone", summary: "Deleted a milestone", salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function toggleMilestoneActiveAction(id: string, isActive: boolean): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
   const { error } = await admin.from("milestones").update({ is_active: isActive }).eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/milestones");
+  await logAudit({ actorId: adminId, action: "progression.toggleMilestoneActive", summary: isActive ? "Turned a milestone on" : "Turned a milestone off", salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
@@ -159,7 +181,8 @@ export interface PromotionInput {
 }
 
 export async function createPromotionAction(input: PromotionInput): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
 
   const admin = createAdminClient();
   const { error } = await admin.from("promotions").insert({
@@ -169,12 +192,15 @@ export async function createPromotionAction(input: PromotionInput): Promise<Acti
   });
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/promotions");
+  await logAudit({ actorId: adminId, action: "progression.createPromotion", summary: `Added promotion ${text(input.title, 60)}`, salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function updatePromotionAction(id: string, input: PromotionInput): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
@@ -185,19 +211,24 @@ export async function updatePromotionAction(id: string, input: PromotionInput): 
   }).eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/promotions");
+  await logAudit({ actorId: adminId, action: "progression.updatePromotion", summary: `Edited promotion ${text(input.title, 60)}`, salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
 export async function deletePromotionAction(id: string): Promise<ActionResult> {
-  try { await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
+  let adminId: string;
+  try { adminId = await requireAdmin(); } catch (err) { return { success: false, error: err instanceof Error ? err.message : "Not authorized." }; }
   if (!isUuid(id)) return { success: false, error: "Not found." };
 
   const admin = createAdminClient();
   const { error } = await admin.from("promotions").delete().eq("id", id);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/promotions");
+  await logAudit({ actorId: adminId, action: "progression.deletePromotion", summary: "Deleted a promotion", salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
@@ -220,7 +251,9 @@ export async function approvePromotionAction(salespersonPromotionId: string, not
 
   await admin.from("profiles").update({ current_promotion_id: record.promotion_id }).eq("id", record.salesperson_id);
 
-  revalidatePath("/admin/progression/promotions");
+  await logAudit({ actorId: adminId, action: "progression.approvePromotion", summary: "Approved a promotion", salespersonId: record.salesperson_id });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
@@ -237,7 +270,9 @@ export async function denyPromotionAction(salespersonPromotionId: string, notes:
     .eq("status", "eligible");
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/promotions");
+  await logAudit({ actorId: adminId, action: "progression.denyPromotion", summary: "Denied a promotion", salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }
 
@@ -255,6 +290,8 @@ export async function updateMilestoneRewardStatusAction(salespersonMilestoneId: 
   const { error } = await admin.from("salesperson_milestones").update(patch).eq("id", salespersonMilestoneId);
   if (error) return { success: false, error: error.message };
 
-  revalidatePath("/admin/progression/milestones");
+  await logAudit({ actorId: adminId, action: "progression.updateMilestoneRewardStatus", summary: status === "paid" ? "Marked a milestone reward paid" : "Approved a milestone reward", salespersonId: null });
+  revalidatePath("/admin/progression");
+  revalidatePath("/sales/progression");
   return { success: true };
 }

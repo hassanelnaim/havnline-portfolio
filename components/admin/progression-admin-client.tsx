@@ -1,13 +1,14 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, Check, X, Pencil, Trophy, Award, Briefcase, Inbox } from "lucide-react";
+import { Plus, Trash2, Check, X, Pencil, Trophy, Award, Briefcase, Inbox, Gift } from "lucide-react";
 import type { DbRank, DbMilestone, DbPromotion, DbSalespersonPromotion, DbProfile, MilestoneRequirementType, RewardType } from "@/lib/database/types";
 import {
   createRankAction, updateRankAction, deleteRankAction,
   createMilestoneAction, deleteMilestoneAction, toggleMilestoneActiveAction,
   createPromotionAction, deletePromotionAction,
   approvePromotionAction, denyPromotionAction,
+  updateMilestoneAction, updatePromotionAction, updateMilestoneRewardStatusAction,
 } from "@/app/actions/progression-admin";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -33,9 +34,10 @@ const REQUIREMENT_TYPES: { value: MilestoneRequirementType; label: string }[] = 
 const REWARD_TYPES: RewardType[] = ["cash_bonus", "commission_bonus", "gift_card", "merchandise", "promotion", "rank_advancement", "recognition", "special_badge"];
 
 export function ProgressionAdminClient({
-  ranks, milestones, promotions, pendingApprovals, salespeople,
+  ranks, milestones, promotions, pendingApprovals, salespeople, rewards = [],
 }: {
   ranks: DbRank[]; milestones: DbMilestone[]; promotions: DbPromotion[]; pendingApprovals: DbSalespersonPromotion[]; salespeople: DbProfile[];
+  rewards?: { id: string; salesperson_id: string; milestone_id: string; unlocked_at: string; reward_status: "pending" | "approved" | "paid"; reward_amount: number | null }[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -147,15 +149,24 @@ export function ProgressionAdminClient({
   const [milestoneError, setMilestoneError] = useState<string | null>(null);
   const [milestoneSaving, setMilestoneSaving] = useState(false);
 
+  const [editingMilestone, setEditingMilestone] = useState<DbMilestone | null>(null);
+  function openEditMilestone(m: DbMilestone) {
+    setEditingMilestone(m);
+    setMName(m.name); setMIcon(m.icon); setMReqType(m.requirement_type); setMReqValue(Number(m.requirement_value));
+    setMRewardType(m.reward_type); setMRewardDesc(m.reward_description || ""); setMRewardAmount(m.reward_amount !== null ? String(m.reward_amount) : "");
+    setMilestoneError(null);
+    setAddMilestoneOpen(true);
+  }
   function addMilestone() {
     setMilestoneSaving(true);
     setMilestoneError(null);
     startTransition(async () => {
-      const result = await createMilestoneAction({
-        name: mName, description: "", icon: mIcon, requirementType: mReqType, requirementValue: mReqValue,
+      const input = {
+        name: mName, description: editingMilestone?.description || "", icon: mIcon, requirementType: mReqType, requirementValue: mReqValue,
         rewardType: mRewardType, rewardDescription: mRewardDesc, rewardAmount: mRewardAmount ? parseFloat(mRewardAmount) : null,
-        isVisible: true, sortOrder: milestones.length,
-      });
+        isVisible: editingMilestone ? editingMilestone.is_visible : true, sortOrder: editingMilestone ? editingMilestone.sort_order : milestones.length,
+      };
+      const result = editingMilestone ? await updateMilestoneAction(editingMilestone.id, input) : await createMilestoneAction(input);
       setMilestoneSaving(false);
       if (!result.success) {
         setMilestoneError(result.error || "Could not save this milestone.");
@@ -163,7 +174,8 @@ export function ProgressionAdminClient({
       }
       setMName(""); setMReqValue(1); setMRewardDesc(""); setMRewardAmount("");
       setAddMilestoneOpen(false);
-      toast.success("Milestone added");
+      toast.success(editingMilestone ? "Milestone saved" : "Milestone added");
+      setEditingMilestone(null);
       router.refresh();
     });
   }
@@ -179,14 +191,23 @@ export function ProgressionAdminClient({
   const [promotionError, setPromotionError] = useState<string | null>(null);
   const [promotionSaving, setPromotionSaving] = useState(false);
 
+  const [editingPromotion, setEditingPromotion] = useState<DbPromotion | null>(null);
+  function openEditPromotion(p: DbPromotion) {
+    setEditingPromotion(p);
+    setPTitle(p.title); setPRequired(p.required_businesses_sold); setPRetention(p.required_retention_percent !== null ? String(p.required_retention_percent) : "");
+    setPBenefits(p.benefits || ""); setPApproval(p.approval_type);
+    setPromotionError(null);
+    setAddPromotionOpen(true);
+  }
   function addPromotion() {
     setPromotionSaving(true);
     setPromotionError(null);
     startTransition(async () => {
-      const result = await createPromotionAction({
-        title: pTitle, description: "", requiredBusinessesSold: pRequired,
-        requiredRetentionPercent: pRetention ? parseFloat(pRetention) : null, benefits: pBenefits, approvalType: pApproval, sortOrder: promotions.length,
-      });
+      const input = {
+        title: pTitle, description: editingPromotion?.description || "", requiredBusinessesSold: pRequired,
+        requiredRetentionPercent: pRetention ? parseFloat(pRetention) : null, benefits: pBenefits, approvalType: pApproval, sortOrder: editingPromotion ? editingPromotion.sort_order : promotions.length,
+      };
+      const result = editingPromotion ? await updatePromotionAction(editingPromotion.id, input) : await createPromotionAction(input);
       setPromotionSaving(false);
       if (!result.success) {
         setPromotionError(result.error || "Could not save this promotion.");
@@ -194,7 +215,8 @@ export function ProgressionAdminClient({
       }
       setPTitle(""); setPRequired(0); setPRetention(""); setPBenefits("");
       setAddPromotionOpen(false);
-      toast.success("Promotion added");
+      toast.success(editingPromotion ? "Promotion saved" : "Promotion added");
+      setEditingPromotion(null);
       router.refresh();
     });
   }
@@ -222,6 +244,7 @@ export function ProgressionAdminClient({
         <TabsTrigger value="ranks"><Trophy className="hidden h-4 w-4 sm:block" /> Ranks</TabsTrigger>
         <TabsTrigger value="milestones"><Award className="hidden h-4 w-4 sm:block" /> Milestones</TabsTrigger>
         <TabsTrigger value="promotions"><Briefcase className="hidden h-4 w-4 sm:block" /> Promotions</TabsTrigger>
+        <TabsTrigger value="rewards"><Gift className="hidden h-4 w-4 sm:block" /> Rewards {rewards.filter((r) => r.reward_status !== "paid").length > 0 && <span className="rounded-full bg-achievement px-1.5 text-[11px] font-semibold text-white">{rewards.filter((r) => r.reward_status !== "paid").length}</span>}</TabsTrigger>
         <TabsTrigger value="approvals"><Inbox className="hidden h-4 w-4 sm:block" /> Approvals {pendingApprovals.length > 0 && <span className="rounded-full bg-warning px-1.5 text-[11px] font-semibold text-white">{pendingApprovals.length}</span>}</TabsTrigger>
       </TabsList>
 
@@ -251,7 +274,7 @@ export function ProgressionAdminClient({
       </TabsContent>
 
       <TabsContent value="milestones">
-        {listHeader("Milestones", "One-time rewards that unlock on their own when a salesperson hits the goal.", <Button variant="brand" size="sm" onClick={() => { setMilestoneError(null); setAddMilestoneOpen(true); }}><Plus className="h-4 w-4" /> Add milestone</Button>)}
+        {listHeader("Milestones", "One-time rewards that unlock on their own when a salesperson hits the goal.", <Button variant="brand" size="sm" onClick={() => { setEditingMilestone(null); setMName(""); setMReqValue(1); setMRewardDesc(""); setMRewardAmount(""); setMilestoneError(null); setAddMilestoneOpen(true); }}><Plus className="h-4 w-4" /> Add milestone</Button>)}
         {milestones.length === 0 ? emptyBox(Award, "No milestones yet. Try a bonus for the first sale, or for 3 sales in a month.") : (
           <div className="space-y-2.5">
             {milestones.map((m) => (
@@ -262,6 +285,7 @@ export function ProgressionAdminClient({
                   <div className="mt-0.5 text-[12.5px] text-text-muted">{REQUIREMENT_TYPES.find((t) => t.value === m.requirement_type)?.label || m.requirement_type}: {m.requirement_value} · Reward: {m.reward_description || m.reward_type.replace("_", " ")}{m.reward_amount ? ` (${formatMoneyShort(Number(m.reward_amount))})` : ""}</div>
                 </div>
                 <label className="flex items-center gap-2 text-[12px] text-text-muted"><Switch checked={m.is_active} onCheckedChange={(checked) => toggleMilestone(m.id, checked)} aria-label="On" /> <span className="hidden sm:inline">{m.is_active ? "On" : "Off"}</span></label>
+                <button onClick={() => openEditMilestone(m)} className={cn(iconBtn, "hover:text-brand")} aria-label={`Edit ${m.name}`} data-testid="edit-milestone"><Pencil className="h-4 w-4" /></button>
                 <button onClick={() => removeMilestone(m.id)} className={cn(iconBtn, "hover:text-danger")} aria-label={`Delete ${m.name}`}><Trash2 className="h-4 w-4" /></button>
               </div>
             ))}
@@ -270,7 +294,7 @@ export function ProgressionAdminClient({
       </TabsContent>
 
       <TabsContent value="promotions">
-        {listHeader("Promotions", "Job titles salespeople can earn. Some move up on their own, some wait for your approval.", <Button variant="brand" size="sm" onClick={() => { setPromotionError(null); setAddPromotionOpen(true); }}><Plus className="h-4 w-4" /> Add promotion</Button>)}
+        {listHeader("Promotions", "Job titles salespeople can earn. Some move up on their own, some wait for your approval.", <Button variant="brand" size="sm" onClick={() => { setEditingPromotion(null); setPTitle(""); setPRequired(0); setPRetention(""); setPBenefits(""); setPromotionError(null); setAddPromotionOpen(true); }}><Plus className="h-4 w-4" /> Add promotion</Button>)}
         {promotions.length === 0 ? emptyBox(Briefcase, "No promotions yet.") : (
           <div className="space-y-2.5">
             {promotions.map((p) => (
@@ -281,9 +305,33 @@ export function ProgressionAdminClient({
                   <div className="mt-0.5 text-[12.5px] text-text-muted">{p.required_businesses_sold}+ sold{p.required_retention_percent ? `, ${p.required_retention_percent}%+ retention` : ""}{p.benefits ? ` · ${p.benefits}` : ""}</div>
                 </div>
                 <span className={cn("hidden rounded-full px-2.5 py-1 text-[11.5px] font-medium sm:inline", p.approval_type === "automatic" ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>{p.approval_type === "automatic" ? "Automatic" : "Needs your approval"}</span>
+                <button onClick={() => openEditPromotion(p)} className={cn(iconBtn, "hover:text-brand")} aria-label={`Edit ${p.title}`}><Pencil className="h-4 w-4" /></button>
                 <button onClick={() => removePromotion(p.id)} className={cn(iconBtn, "hover:text-danger")} aria-label={`Delete ${p.title}`}><Trash2 className="h-4 w-4" /></button>
               </div>
             ))}
+          </div>
+        )}
+      </TabsContent>
+
+      <TabsContent value="rewards">
+        {listHeader("Milestone rewards", "Rewards salespeople unlocked. Approve them, then mark them paid once you've paid out.", null)}
+        {rewards.length === 0 ? emptyBox(Gift, "Nobody has unlocked a milestone yet.") : (
+          <div className="space-y-2.5" data-testid="rewards">
+            {rewards.map((r) => {
+              const m = milestones.find((x) => x.id === r.milestone_id);
+              return (
+                <div key={r.id} className={row}>
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-achievement-soft text-[22px]">{m?.icon || "🎯"}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14.5px] font-semibold text-ink">{salespersonName(r.salesperson_id)} · {m?.name || "Milestone"}</div>
+                    <div className="mt-0.5 text-[12.5px] text-text-muted">Unlocked {formatDate(r.unlocked_at)} · {m?.reward_description || (r.reward_amount ? formatMoneyShort(Number(r.reward_amount)) : "Reward")}</div>
+                  </div>
+                  <span className={cn("hidden rounded-full px-2.5 py-1 text-[11.5px] font-medium sm:inline", r.reward_status === "paid" ? "bg-success-soft text-success" : r.reward_status === "approved" ? "bg-brand-soft text-brand-dark" : "bg-warning-soft text-warning")}>{r.reward_status === "paid" ? "Paid" : r.reward_status === "approved" ? "Approved" : "Waiting"}</span>
+                  {r.reward_status === "pending" && <Button size="sm" variant="outline" onClick={() => quick(() => updateMilestoneRewardStatusAction(r.id, "approved"), "Reward approved")}>Approve</Button>}
+                  {r.reward_status !== "paid" && <Button size="sm" variant="brand" onClick={() => quick(() => updateMilestoneRewardStatusAction(r.id, "paid"), "Reward marked paid")} data-testid="reward-paid">Mark paid</Button>}
+                </div>
+              );
+            })}
           </div>
         )}
       </TabsContent>
@@ -327,7 +375,7 @@ export function ProgressionAdminClient({
 
       <Dialog open={addMilestoneOpen} onOpenChange={setAddMilestoneOpen}>
         <DialogContent className="max-w-lg">
-          <DialogTitle className="font-display text-[17px] font-semibold text-ink">Add a milestone</DialogTitle>
+          <DialogTitle className="font-display text-[17px] font-semibold text-ink">{editingMilestone ? "Edit milestone" : "Add a milestone"}</DialogTitle>
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">{errorBox(milestoneError)}</div>
             <div><Label htmlFor="m-name">Name</Label><Input id="m-name" className="mt-1.5" value={mName} onChange={(e) => setMName(e.target.value)} placeholder="Double Digits" /></div>
@@ -348,13 +396,13 @@ export function ProgressionAdminClient({
             <div><Label htmlFor="m-amt">Reward amount ($, optional)</Label><Input id="m-amt" type="number" step="0.01" className="mt-1.5" value={mRewardAmount} onChange={(e) => setMRewardAmount(e.target.value)} /></div>
             <div className="sm:col-span-2"><Label htmlFor="m-desc">Reward description</Label><Input id="m-desc" className="mt-1.5" value={mRewardDesc} onChange={(e) => setMRewardDesc(e.target.value)} placeholder="$500 bonus" /></div>
           </div>
-          <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setAddMilestoneOpen(false)}>Cancel</Button><Button variant="brand" onClick={addMilestone} disabled={!mName.trim() || milestoneSaving}>{milestoneSaving ? "Saving…" : "Add milestone"}</Button></div>
+          <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setAddMilestoneOpen(false)}>Cancel</Button><Button variant="brand" onClick={addMilestone} disabled={!mName.trim() || milestoneSaving}>{milestoneSaving ? "Saving…" : editingMilestone ? "Save" : "Add milestone"}</Button></div>
         </DialogContent>
       </Dialog>
 
       <Dialog open={addPromotionOpen} onOpenChange={setAddPromotionOpen}>
         <DialogContent className="max-w-lg">
-          <DialogTitle className="font-display text-[17px] font-semibold text-ink">Add a promotion</DialogTitle>
+          <DialogTitle className="font-display text-[17px] font-semibold text-ink">{editingPromotion ? "Edit promotion" : "Add a promotion"}</DialogTitle>
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">{errorBox(promotionError)}</div>
             <div className="sm:col-span-2"><Label htmlFor="p-title">Title</Label><Input id="p-title" className="mt-1.5" value={pTitle} onChange={(e) => setPTitle(e.target.value)} placeholder="Senior Sales Representative" /></div>
@@ -369,7 +417,7 @@ export function ProgressionAdminClient({
               </select>
             </div>
           </div>
-          <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setAddPromotionOpen(false)}>Cancel</Button><Button variant="brand" onClick={addPromotion} disabled={!pTitle.trim() || promotionSaving}>{promotionSaving ? "Saving…" : "Add promotion"}</Button></div>
+          <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={() => setAddPromotionOpen(false)}>Cancel</Button><Button variant="brand" onClick={addPromotion} disabled={!pTitle.trim() || promotionSaving}>{promotionSaving ? "Saving…" : editingPromotion ? "Save" : "Add promotion"}</Button></div>
         </DialogContent>
       </Dialog>
 

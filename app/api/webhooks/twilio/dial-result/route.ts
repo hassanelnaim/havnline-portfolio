@@ -3,7 +3,7 @@ import twilio from "twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readTwilioWebhook } from "@/lib/integrations/twilio";
 import { isUuid } from "@/lib/auth/guards";
-import { CONTACT_MIN_SECONDS } from "@/lib/pipeline";
+import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,7 @@ const dur = (s: number) => `${Math.floor(s / 60)}m ${s % 60}s`;
  * DialCallDuration (seconds talking to the restaurant). This is the only
  * place a call gets counted on a lead:
  *   - every attempt adds 1 to the lead's call count and an Activity entry;
- *   - an answered call of 30+ seconds is "verified", and a lead that was
+ *   - an answered call that lasts long enough (Settings → Calling, 30s by default) is "verified", and a lead that was
  *     New or No response moves to Contacted on its own.
  * Twilio retries webhooks, so the call is only counted the first time.
  */
@@ -37,13 +37,14 @@ export async function POST(request: NextRequest) {
   const leadStatus = (params.DialCallStatus || "failed").toLowerCase();
   const seconds = Math.max(0, parseInt(params.DialCallDuration || "0", 10) || 0);
   const answered = leadStatus === "completed" || leadStatus === "answered";
+  const CONTACT_MIN_SECONDS = (await getSettings()).contactMinSeconds;
   const verified = answered && seconds >= CONTACT_MIN_SECONDS;
 
   const admin = createAdminClient();
   // Claim it: only the first delivery has lead_status still empty.
   const { data: call } = await admin
     .from("calls")
-    .update({ lead_status: answered ? "answered" : leadStatus, lead_duration_seconds: answered ? seconds : 0, verified })
+    .update({ lead_status: answered ? "answered" : leadStatus, lead_duration_seconds: answered ? seconds : 0, verified, auto_verified: verified })
     .eq("id", callId)
     .is("lead_status", null)
     .select("business_id, salesperson_id")

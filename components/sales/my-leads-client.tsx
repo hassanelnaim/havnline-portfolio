@@ -38,7 +38,9 @@ function SlowLabel({ label, now }: { label: string; now: boolean }) {
   );
 }
 
-export function MyLeadsClient({ rows, today, initialView }: { rows: MyLeadRow[]; today: string; initialView?: string }) {
+/** A salesperson's leads. readOnly is the admin's view of someone else's list: no Call buttons, links open the admin lead page. */
+export function MyLeadsClient({ rows, today, initialView, readOnly = false }: { rows: MyLeadRow[]; today: string; initialView?: string; readOnly?: boolean }) {
+  const leadHref = (id: string) => (readOnly ? `/admin/businesses/${id}` : `/sales/businesses/${id}`);
   const [view, setView] = useState<View>(VIEWS.includes(initialView as View) ? (initialView as View) : "all");
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(60);
@@ -71,7 +73,7 @@ export function MyLeadsClient({ rows, today, initialView }: { rows: MyLeadRow[];
   ];
 
   if (rows.length === 0) {
-    return <EmptyState icon={Users} title="No leads yet" description="Your admin assigns leads to you. They'll show up here in calling order as soon as they do." />;
+    return <EmptyState icon={Users} title="No leads yet" description={readOnly ? "Nobody has assigned leads to this salesperson yet. Assign some from the Leads page." : "Your admin assigns leads to you. They'll show up here in calling order as soon as they do."} />;
   }
 
   return (
@@ -104,14 +106,14 @@ export function MyLeadsClient({ rows, today, initialView }: { rows: MyLeadRow[];
                 {shown.slice(0, limit).map((r) => (
                   <tr key={r.id} data-testid="lead-row" className={cn("group border-b border-border-soft last:border-0 hover:bg-paper/70", r.closed && "opacity-60")}>
                     <td className="px-5 py-3.5">
-                      <Link href={`/sales/businesses/${r.id}`} className="font-semibold text-ink group-hover:text-brand">{r.business_name}</Link>
+                      <Link href={leadHref(r.id)} className="font-semibold text-ink group-hover:text-brand">{r.business_name}</Link>
                       <div className="mt-0.5 text-[12.5px] text-text-faint">{[r.city && `${r.city}${r.state ? `, ${r.state}` : ""}`, formatPhone(r.phone)].filter(Boolean).join(" · ") || "—"}</div>
                     </td>
                     <td className="px-4 py-3.5"><SlowLabel label={r.slowLabel} now={r.slowNow} /></td>
                     <td className="px-4 py-3.5"><StatusBadge status={r.status} /></td>
                     <td className="hidden px-4 py-3.5 text-[12.5px] text-text-muted xl:table-cell">{r.last_contacted ? timeAgo(r.last_contacted) : "Never"}{r.call_attempts ? ` · ${r.call_attempts} ${r.call_attempts === 1 ? "call" : "calls"}` : ""}</td>
                     <td className={cn("px-4 py-3.5 text-[12.5px]", r.next_followup && r.next_followup < today ? "font-medium text-danger" : "text-text-muted")}>{r.next_followup ? formatDate(r.next_followup) : "—"}</td>
-                    <td className="px-5 py-3.5 text-right">{r.phone && !r.closed && <CallButton businessId={r.id} size="compact" />}</td>
+                    <td className="px-5 py-3.5 text-right">{r.phone && !r.closed && !readOnly && <CallButton businessId={r.id} size="compact" />}</td>
                   </tr>
                 ))}
               </tbody>
@@ -120,7 +122,7 @@ export function MyLeadsClient({ rows, today, initialView }: { rows: MyLeadRow[];
 
           <div className="mt-4 space-y-2.5 md:hidden">
             {shown.slice(0, limit).map((r) => (
-              <Link key={r.id} href={`/sales/businesses/${r.id}`} data-testid="lead-card" className={cn("block rounded-2xl border border-border bg-card p-4 shadow-card", r.closed && "opacity-60")}>
+              <Link key={r.id} href={leadHref(r.id)} data-testid="lead-card" className={cn("block rounded-2xl border border-border bg-card p-4 shadow-card", r.closed && "opacity-60")}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="truncate text-[15px] font-semibold text-ink">{r.business_name}</div>

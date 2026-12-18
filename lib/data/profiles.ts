@@ -12,3 +12,9 @@ export async function getProfile(id: string): Promise<DbProfile | null> {
   const { data } = await supabase.from("profiles").select("*").eq("id", id).maybeSingle();
   return data;
 }
+
+export async function getAllAdmins(): Promise<DbProfile[]> {
+  const supabase = createClient();
+  const { data } = await supabase.from("profiles").select("*").eq("role", "admin").order("full_name");
+  return (data || []) as DbProfile[];
+}

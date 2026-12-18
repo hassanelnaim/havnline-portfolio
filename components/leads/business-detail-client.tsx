@@ -13,6 +13,7 @@ import { markFirstMonthCompleteAction, markSecondMonthCompleteAction, markPaying
 import { assignLeadsAction } from "@/app/actions/leads";
 import { SALESPERSON_STATUSES, CUSTOMER_STATUSES, CLOSED_STATUSES, CONTACT_MIN_SECONDS } from "@/lib/pipeline";
 import { CallButton } from "@/components/sales/call-button";
+import { LeadAdminTools } from "@/components/admin/lead-admin-tools";
 import { SlowTimeCard } from "@/components/leads/slow-time-card";
 import type { SlowWindow, SlowStatus } from "@/lib/slowTimes";
 import { Input } from "@/components/ui/input";
@@ -60,9 +61,9 @@ export interface CallSummary { id: string; status: string; duration_seconds: num
 type Tab = "note" | "followup";
 
 export function BusinessDetailClient({
-  business, activity, isAdmin, calls = [], slowWindow, slowNow, salespeople = [],
+  business, activity, isAdmin, calls = [], slowWindow, slowNow, salespeople = [], contactSeconds = CONTACT_MIN_SECONDS,
 }: {
-  business: DbBusiness; activity: DbActivityLog[]; isAdmin: boolean; calls?: CallSummary[]; slowWindow: SlowWindow; slowNow: SlowStatus; salespeople?: Pick<DbProfile, "id" | "full_name" | "is_active">[];
+  business: DbBusiness; activity: DbActivityLog[]; isAdmin: boolean; calls?: CallSummary[]; slowWindow: SlowWindow; slowNow: SlowStatus; salespeople?: Pick<DbProfile, "id" | "full_name" | "is_active">[]; contactSeconds?: number;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -198,7 +199,7 @@ export function BusinessDetailClient({
                 <div className="rounded-xl border border-brand/20 bg-brand-50 px-4 py-3.5" data-testid="call-to-contact">
                   <div className="flex items-start gap-2.5 text-[13.5px] text-brand-dark">
                     <PhoneCall className="mt-0.5 h-4 w-4 shrink-0" />
-                    <div><span className="font-semibold">Call them with the Call button.</span> When they pick up and you talk for {CONTACT_MIN_SECONDS} seconds or more, this lead moves to Contacted on its own.</div>
+                    <div><span className="font-semibold">Call them with the Call button.</span> When they pick up and you talk for {contactSeconds} seconds or more, this lead moves to Contacted on its own.</div>
                   </div>
                   {status === "new_lead" && business.call_attempts > 0 && (
                     <Button size="sm" variant="outline" className="mt-3" onClick={() => handleChangeStatus("no_response")} disabled={busy}>No luck after {business.call_attempts} {business.call_attempts === 1 ? "try" : "tries"}? Mark no response</Button>
@@ -313,6 +314,7 @@ export function BusinessDetailClient({
           {isAdmin && (
             <Section title="Admin" icon={ShieldCheck} description="Only admins see this box." testId="admin-box">
               <div className="space-y-4">
+                <LeadAdminTools business={business} />
                 <div>
                   <Label htmlFor="assignee">Salesperson</Label>
                   <div className="mt-1.5 flex gap-2">
@@ -361,9 +363,9 @@ export function BusinessDetailClient({
             </div>
           </Section>
 
-          <Section title="Calls" icon={PhoneCall} description={calls.some((c) => c.verified) ? "Verified: they answered and you talked 30+ seconds." : undefined} testId="calls-card">
+          <Section title="Calls" icon={PhoneCall} description={calls.some((c) => c.verified) ? `Verified: they answered and you talked ${contactSeconds}+ seconds.` : undefined} testId="calls-card">
             {calls.length === 0 ? (
-              <p className="text-[13.5px] text-text-muted">{isAdmin ? "No calls placed through HavnLine yet." : `No calls yet. Press Call at the top: your phone rings, then you're connected to them. Calls they answer for ${CONTACT_MIN_SECONDS}+ seconds count as verified.`}</p>
+              <p className="text-[13.5px] text-text-muted">{isAdmin ? "No calls placed through HavnLine yet." : `No calls yet. Press Call at the top: your phone rings, then you're connected to them. Calls they answer for ${contactSeconds}+ seconds count as verified.`}</p>
             ) : (
               <ul className="space-y-2" data-testid="recent-calls">
                 {calls.slice(0, 6).map((c) => {

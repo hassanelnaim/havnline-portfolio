@@ -14,6 +14,8 @@ export interface DbProfile {
   current_promotion_id: UUID | null;
   twilio_phone_number: string | null;
   twilio_phone_sid: string | null;
+  /** Custom amount per paid month; null uses their rank's amount. */
+  commission_override?: number | null;
   created_at: ISODateTime;
 }
 
@@ -71,9 +73,12 @@ export interface DbActivityLog {
 
 export interface DbCommission {
   id: UUID;
-  business_id: UUID;
+  /** Empty for a one-off bonus. */
+  business_id: UUID | null;
   salesperson_id: UUID;
-  commission_number: 1 | 2;
+  /** 1 and 2 are the paid months; 0 is a bonus. */
+  commission_number: 0 | 1 | 2;
+  note?: string | null;
   amount: number;
   status: "pending" | "paid";
   eligible_date: ISODate | null;

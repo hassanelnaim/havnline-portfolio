@@ -3,6 +3,7 @@ import twilio from "twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readTwilioWebhook } from "@/lib/integrations/twilio";
 import { normalizePhone, toE164 } from "@/lib/format";
+import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -11,8 +12,8 @@ export const dynamic = "force-dynamic";
  *
  * Someone calls the team's shared HavnLine number. If it's a restaurant in
  * the portfolio, it rings the salesperson assigned to that restaurant and
- * notes the callback on the lead. Anyone else goes to TWILIO_SALES_FALLBACK_PHONE
- * (the office), or hears a short message if that isn't set.
+ * notes the callback on the lead. Anyone else rings the backup phone from
+ * Settings → Calling (or TWILIO_SALES_FALLBACK_PHONE), or hears a short message.
  */
 export async function POST(request: NextRequest) {
   const params = await readTwilioWebhook(request);
@@ -33,7 +34,7 @@ export async function POST(request: NextRequest) {
       }
     }
   }
-  ringPhone = ringPhone || toE164(process.env.TWILIO_SALES_FALLBACK_PHONE);
+  ringPhone = ringPhone || toE164((await getSettings()).fallbackPhone) || toE164(process.env.TWILIO_SALES_FALLBACK_PHONE);
 
   if (!ringPhone) {
     response.say("Thanks for calling HavnLine. We'll call you back shortly.");

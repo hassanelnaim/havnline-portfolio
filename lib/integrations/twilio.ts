@@ -9,17 +9,6 @@ function getClient() {
   return twilio(sid, token);
 }
 
-/**
- * The one HavnLine number the whole sales team calls from. Restaurants see it
- * on caller ID, and calls back to it are routed to the right salesperson.
- * Set TWILIO_SALES_NUMBER to a number in the same Twilio account, e.g. +13135550100.
- */
-export function salesCallerNumber(): string | null {
-  const digits = (process.env.TWILIO_SALES_NUMBER || "").replace(/\D/g, "");
-  const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
-  return ten.length === 10 ? `+1${ten}` : null;
-}
-
 /** Twilio's own wording is technical; say what to do instead. */
 export function explainTwilioError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err || "");
@@ -144,4 +133,129 @@ export async function readTwilioWebhook(request: Request): Promise<Record<string
   const params: Record<string, string> = {};
   formData.forEach((value, key) => (params[key] = String(value)));
   return validateTwilioSignature(request.headers.get("x-twilio-signature"), request.url, params) ? params : null;
+}
+
+
+// ---------------------------------------------------------------------------
+// Settings → Calling: the team number, managed from the admin panel
+// ---------------------------------------------------------------------------
+
+export const INBOUND_WEBHOOK = () => `${SITE_URL}/api/webhooks/twilio/inbound`;
+
+export interface AccountHealth {
+  configured: boolean;
+  ok: boolean;
+  /** "active", "suspended", "closed", or why it couldn't be checked. */
+  status: string;
+  type?: string;
+  name?: string;
+  balance?: string;
+  message: string;
+}
+
+/** Is the Twilio account behind the sales portfolio usable right now? */
+export async function getAccountHealth(): Promise<AccountHealth> {
+  const client = getClient();
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  if (!client || !sid) return { configured: false, ok: false, status: "not_configured", message: "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN aren't set in Vercel for this project." };
+  try {
+    const acct = await client.api.v2010.accounts(sid).fetch();
+    let balance: string | undefined;
+    try {
+      const b = await client.api.v2010.accounts(sid).balance.fetch();
+      balance = `${Number(b.balance).toFixed(2)} ${b.currency}`;
+    } catch { /* balance is a nice-to-have */ }
+    const ok = acct.status === "active";
+    return {
+      configured: true,
+      ok,
+      status: acct.status,
+      type: acct.type,
+      name: acct.friendlyName,
+      balance,
+      message: ok
+        ? acct.type === "Trial" ? "Active, but on a free trial: it can only call numbers you've verified in Twilio. Upgrade it before the team starts calling." : "Active."
+        : `Twilio says this account is ${acct.status}. Calls can't go out until it's reactivated in the Twilio console.`,
+    };
+  } catch (err) {
+    return { configured: true, ok: false, status: "error", message: explainTwilioError(err) };
+  }
+}
+
+export interface AvailableNumber { phoneNumber: string; locality: string | null; region: string | null }
+
+/** Local numbers for sale in an area code, that can take voice calls. */
+export async function searchNumbers(areaCode: string, limit = 6): Promise<{ numbers: AvailableNumber[]; error?: string }> {
+  const client = getClient();
+  if (!client) return { numbers: [], error: "Twilio isn't set up for this project yet." };
+  try {
+    const found = await client.availablePhoneNumbers("US").local.list({ areaCode: parseInt(areaCode, 10), voiceEnabled: true, limit });
+    return { numbers: found.map((n) => ({ phoneNumber: n.phoneNumber, locality: n.locality || null, region: n.region || null })) };
+  } catch (err) {
+    return { numbers: [], error: explainTwilioError(err) };
+  }
+}
+
+/** Buys a number and points its incoming calls at the portfolio. */
+export async function buyNumber(phoneNumber: string): Promise<{ sid?: string; phoneNumber?: string; error?: string }> {
+  const client = getClient();
+  if (!client) return { error: "Twilio isn't set up for this project yet." };
+  try {
+    const n = await client.incomingPhoneNumbers.create({ phoneNumber, voiceUrl: INBOUND_WEBHOOK(), voiceMethod: "POST", friendlyName: "HavnLine sales team" });
+    return { sid: n.sid, phoneNumber: n.phoneNumber };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/not available|no longer available/i.test(msg)) return { error: "Someone else just took that number. Search again." };
+    return { error: explainTwilioError(err) };
+  }
+}
+
+export interface OwnedNumber { sid: string; phoneNumber: string; friendlyName: string; voiceUrl: string | null; pointsHere: boolean }
+
+/** Numbers already in the account (the main account only, not restaurant sub-accounts). */
+export async function listOwnedNumbers(): Promise<{ numbers: OwnedNumber[]; error?: string }> {
+  const client = getClient();
+  if (!client) return { numbers: [], error: "Twilio isn't set up for this project yet." };
+  try {
+    const list = await client.incomingPhoneNumbers.list({ limit: 100 });
+    return { numbers: list.map((n) => ({ sid: n.sid, phoneNumber: n.phoneNumber, friendlyName: n.friendlyName, voiceUrl: n.voiceUrl || null, pointsHere: (n.voiceUrl || "") === INBOUND_WEBHOOK() })) };
+  } catch (err) {
+    return { numbers: [], error: explainTwilioError(err) };
+  }
+}
+
+/** Points an existing number's incoming calls at the portfolio. */
+export async function pointNumberHere(sid: string): Promise<{ phoneNumber?: string; error?: string }> {
+  const client = getClient();
+  if (!client) return { error: "Twilio isn't set up for this project yet." };
+  try {
+    const n = await client.incomingPhoneNumbers(sid).update({ voiceUrl: INBOUND_WEBHOOK(), voiceMethod: "POST" });
+    return { phoneNumber: n.phoneNumber };
+  } catch (err) {
+    return { error: explainTwilioError(err) };
+  }
+}
+
+/** Gives a number back to Twilio so it stops being billed. */
+export async function releaseOwnedNumber(sid: string): Promise<{ ok: boolean; error?: string }> {
+  const client = getClient();
+  if (!client) return { ok: false, error: "Twilio isn't set up for this project yet." };
+  try {
+    await client.incomingPhoneNumbers(sid).remove();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: explainTwilioError(err) };
+  }
+}
+
+/** Rings a phone from the team number and reads a short message, to prove calling works. */
+export async function placeTestCall(to: string, from: string): Promise<{ ok: boolean; error?: string }> {
+  const client = getClient();
+  if (!client) return { ok: false, error: "Twilio isn't set up for this project yet." };
+  try {
+    await client.calls.create({ to, from, twiml: "<Response><Pause length=\"1\"/><Say>This is a test call from HavnLine. Calling for your sales team is working.</Say></Response>" });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: explainTwilioError(err) };
+  }
 }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import twilio from "twilio";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { readTwilioWebhook, SITE_URL, salesCallerNumber } from "@/lib/integrations/twilio";
+import { readTwilioWebhook, SITE_URL } from "@/lib/integrations/twilio";
+import { teamCallerNumber } from "@/lib/settings";
 import { isUuid } from "@/lib/auth/guards";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
     admin.from("profiles").select("is_active").eq("id", call?.salesperson_id || "00000000-0000-0000-0000-000000000000").maybeSingle(),
   ]);
 
-  const callerId = salesCallerNumber();
+  const callerId = await teamCallerNumber();
   if (!call || !business?.phone || !profile?.is_active || !callerId) {
     response.say("Sorry, this call could not be connected. The lead's details are missing.");
     return xml(response.toString());

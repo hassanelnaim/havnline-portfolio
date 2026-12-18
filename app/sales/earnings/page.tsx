@@ -23,10 +23,11 @@ export default async function EarningsPage() {
   if (!profile) redirect("/login");
 
   const commissions = await getMyCommissions(profile.id);
-  const ids = Array.from(new Set(commissions.map((c) => c.business_id)));
+  const ids = Array.from(new Set(commissions.map((c) => c.business_id).filter((id): id is string => !!id)));
   const supabase = createClient();
   const { data: names } = ids.length ? await supabase.from("businesses").select("id, business_name").in("id", ids) : { data: [] as { id: string; business_name: string }[] };
-  const businessName = (id: string) => names?.find((b) => b.id === id)?.business_name || "A business";
+  const title = (c: { business_id: string | null; note?: string | null }) => (c.business_id ? names?.find((b) => b.id === c.business_id)?.business_name || "A business" : `Bonus${c.note ? `: ${c.note}` : ""}`);
+  const forText = (n: number, short = false) => (n === 0 ? "Bonus" : n === 1 ? (short ? "1st" : "1st paid month") : short ? "2nd" : "2nd paid month");
 
   const { pending, paid, lifetime } = summarizeCommissions(commissions);
   const bars = barsByMonth(commissions.map((c) => ({ date: c.paid_date || c.eligible_date || c.created_at.slice(0, 10), amount: Number(c.amount) })), 6);
@@ -59,8 +60,8 @@ export default async function EarningsPage() {
                 <tbody>
                   {commissions.map((c) => (
                     <tr key={c.id} className="border-b border-border-soft last:border-0">
-                      <td className="px-5 py-3.5 font-medium text-ink">{businessName(c.business_id)}</td>
-                      <td className="px-4 py-3.5 text-text-muted">{c.commission_number === 1 ? "1st paid month" : "2nd paid month"}</td>
+                      <td className="px-5 py-3.5 font-medium text-ink">{title(c)}</td>
+                      <td className="px-4 py-3.5 text-text-muted">{forText(c.commission_number)}</td>
                       <td className="px-4 py-3.5 text-text-muted">{formatDate(c.eligible_date)}</td>
                       <td className="px-4 py-3.5 text-text-muted">{formatDate(c.paid_date)}</td>
                       <td className="px-4 py-3.5"><StatusPill status={c.status} /></td>
@@ -74,8 +75,8 @@ export default async function EarningsPage() {
               {commissions.map((c) => (
                 <li key={c.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
                   <div className="min-w-0">
-                    <div className="truncate text-[14px] font-semibold text-ink">{businessName(c.business_id)}</div>
-                    <div className="mt-0.5 text-[12.5px] text-text-muted">{c.commission_number === 1 ? "1st" : "2nd"} paid month · {formatDate(c.paid_date || c.eligible_date)}</div>
+                    <div className="truncate text-[14px] font-semibold text-ink">{title(c)}</div>
+                    <div className="mt-0.5 text-[12.5px] text-text-muted">{c.commission_number === 0 ? "Bonus" : `${forText(c.commission_number, true)} paid month`} · {formatDate(c.paid_date || c.eligible_date)}</div>
                   </div>
                   <div className="text-right">
                     <div className="tabular text-[14px] font-semibold text-ink">{formatCurrency(Number(c.amount))}</div>

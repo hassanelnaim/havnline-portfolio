@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutGrid, Users, UserCog, Wallet, Trophy, Phone } from "lucide-react";
+import { LayoutGrid, Users, UserCog, Wallet, Trophy, Phone, History, BarChart3, Settings } from "lucide-react";
 import { getCurrentProfile } from "@/lib/supabase/profile";
 import { DashboardShell, type NavGroup } from "@/components/layout/shell";
 
@@ -20,6 +20,14 @@ const GROUPS: NavGroup[] = [
       { href: "/admin/salespeople", label: "Salespeople", icon: <UserCog className="h-4 w-4" /> },
       { href: "/admin/commissions", label: "Commissions", icon: <Wallet className="h-4 w-4" /> },
       { href: "/admin/progression", label: "Progression", icon: <Trophy className="h-4 w-4" /> },
+    ],
+  },
+  {
+    label: "Admin",
+    items: [
+      { href: "/admin/activity", label: "Activity", icon: <History className="h-4 w-4" /> },
+      { href: "/admin/reports", label: "Reports", icon: <BarChart3 className="h-4 w-4" /> },
+      { href: "/admin/settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
     ],
   },
 ];

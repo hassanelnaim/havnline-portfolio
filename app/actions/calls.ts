@@ -1,9 +1,12 @@
 "use server";
 
+import { logAudit } from "@/lib/audit";
+
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireSalesperson, requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
-import { startBridgedCall, fetchTranscript, startTranscript, salesCallerNumber } from "@/lib/integrations/twilio";
+import { startBridgedCall, fetchTranscript, startTranscript } from "@/lib/integrations/twilio";
+import { teamCallerNumber } from "@/lib/settings";
 import { toE164 } from "@/lib/format";
 import type { ActionResult } from "./salespeople";
 
@@ -36,8 +39,8 @@ export async function startCallAction(businessId: string): Promise<StartCallActi
   if (!business || business.assigned_to !== userId) return { success: false, error: "This lead isn't assigned to you." };
   const salespersonPhone = toE164(profile?.phone);
   if (!salespersonPhone) return { success: false, error: "Your profile has no cell number on file. Ask your admin to add it on the Salespeople page." };
-  const callerNumber = salesCallerNumber();
-  if (!callerNumber) return { success: false, error: "The team's HavnLine calling number isn't set up yet. Ask your admin." };
+  const callerNumber = await teamCallerNumber();
+  if (!callerNumber) return { success: false, error: "The team's HavnLine calling number isn't set up yet. Ask your admin to set it in Settings → Calling." };
   const leadPhone = toE164(business.phone);
   if (!leadPhone) return { success: false, error: "This business has no valid US phone number on file." };
 
@@ -91,5 +94,49 @@ export async function refreshTranscriptAction(callId: string): Promise<ActionRes
   await admin.from("calls").update({ transcript_status: result.status, transcript_text: result.text || null }).eq("id", callId);
   revalidatePath("/admin/calls");
   if (result.status === "failed") return { success: false, error: result.error || "Transcription failed." };
+  return { success: true };
+}
+
+/**
+ * Admin correction of a call's "verified" result, with a reason, e.g. a
+ * real conversation Twilio cut short. Marking it verified moves an
+ * untouched lead to Contacted, the same as an automatic verified call.
+ */
+export async function overrideCallVerifiedAction(callId: string, verified: boolean, reason: string): Promise<{ success: boolean; error?: string }> {
+  let adminId: string;
+  try {
+    adminId = (await requireAdmin()).userId;
+  } catch (err) {
+    return { success: false, error: errorMessage(err, "Not authorized.") };
+  }
+  if (!isUuid(callId)) return { success: false, error: "Call not found." };
+  const why = (reason || "").trim().slice(0, 500);
+  if (!why) return { success: false, error: "Say why, so the change makes sense later." };
+
+  const admin = createAdminClient();
+  const { data: call } = await admin.from("calls").select("business_id, salesperson_id, verified, auto_verified, lead_status").eq("id", callId).maybeSingle();
+  if (!call) return { success: false, error: "Call not found." };
+  if (call.verified === verified) return { success: false, error: verified ? "That call is already verified." : "That call is already not verified." };
+
+  const { error } = await admin
+    .from("calls")
+    .update({ verified, auto_verified: call.auto_verified ?? call.verified, override_reason: why, overridden_by: adminId, overridden_at: new Date().toISOString() })
+    .eq("id", callId);
+  if (error) return { success: false, error: error.message };
+
+  const { data: business } = await admin.from("businesses").select("business_name, status").eq("id", call.business_id).maybeSingle();
+  if (verified && business && (business.status === "new_lead" || business.status === "no_response")) {
+    await admin.from("businesses").update({ status: "contacted", last_contacted: new Date().toISOString() }).eq("id", call.business_id);
+    await admin.from("activity_log").insert({ business_id: call.business_id, salesperson_id: call.salesperson_id, type: "status_change", content: "Status changed to contacted (an admin verified the call)" });
+  }
+  await logAudit({
+    actorId: adminId,
+    action: verified ? "call.verify" : "call.unverify",
+    summary: `${verified ? "Marked a call as verified" : "Marked a call as not verified"}: ${why}`,
+    businessId: call.business_id,
+    salespersonId: call.salesperson_id,
+  });
+  revalidatePath("/admin/calls");
+  revalidatePath(`/admin/businesses/${call.business_id}`);
   return { success: true };
 }

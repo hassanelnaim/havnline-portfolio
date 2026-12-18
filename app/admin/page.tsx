@@ -12,6 +12,8 @@ import { PIPELINE_LABELS } from "@/lib/database/types";
 import { PageHeader, StatTile, Section, SectionLink } from "@/components/ui/page";
 import { BarChart } from "@/components/ui/charts";
 import { EmptyState } from "@/components/ui/empty-state";
+import { teamCallerNumber } from "@/lib/settings";
+import { AlertTriangle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Overview" };
@@ -20,8 +22,8 @@ const FUNNEL_COLORS = ["#8A93A6", "#2563EB", "#6D5AE6", "#A855F7", "#F59E0B", "#
 
 export default async function AdminOverviewPage() {
   const now = new Date();
-  const [businesses, commissions, salespeople, recentActivity, calls] = await Promise.all([
-    getAllBusinesses(), getAllCommissions(), getAllSalespeople(), getRecentActivityCompanyWide(7), getRecentCallActivity(14),
+  const [businesses, commissions, salespeople, recentActivity, calls, callerNumber] = await Promise.all([
+    getAllBusinesses(), getAllCommissions(), getAllSalespeople(), getRecentActivityCompanyWide(7), getRecentCallActivity(14), teamCallerNumber(),
   ]);
 
   const unassigned = businesses.filter((b) => !b.assigned_to).length;
@@ -62,6 +64,13 @@ export default async function AdminOverviewPage() {
   return (
     <div>
       <PageHeader title="Overview" description="How the whole sales team is doing right now." actions={<Link href="/admin/leads" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-4 text-[13px] font-medium text-white hover:bg-brand-dark"><UserPlus className="h-4 w-4" /> Import or assign leads</Link>} />
+
+      {!callerNumber && (
+        <Link href="/admin/settings#calling" className="mb-5 flex items-start gap-3 rounded-2xl border border-warning/30 bg-warning-soft px-4 py-3.5 text-[13.5px] text-warning hover:border-warning/50" data-testid="calling-warning">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span><span className="font-semibold">Salespeople can&apos;t call yet.</span> The team calling number isn&apos;t set up. Set it up in Settings → Calling.</span>
+        </Link>
+      )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <StatTile label="Leads" value={businesses.length.toLocaleString()} sub={unassigned ? `${unassigned.toLocaleString()} unassigned` : "All assigned"} icon={Users} href="/admin/leads" />
@@ -104,7 +113,7 @@ export default async function AdminOverviewPage() {
                   <span className="tabular w-4 text-[12px] font-semibold text-text-faint">{i + 1}</span>
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand-dark">{initials(t.person.full_name)}</span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-medium text-ink">{t.person.full_name}</div>
+                    <Link href={`/admin/salespeople/${t.person.id}`} className="block truncate text-[14px] font-medium text-ink">{t.person.full_name}</Link>
                     <div className="text-[12px] text-text-muted">{t.callsWeek} {t.callsWeek === 1 ? "call" : "calls"} · {t.leads.toLocaleString()} {t.leads === 1 ? "lead" : "leads"} · {t.trials} on trial</div>
                   </div>
                   <div className="text-right"><div className="tabular text-[16px] font-semibold text-ink">{t.soldMonth}</div><div className="text-[11px] text-text-faint">sold</div></div>
@@ -121,7 +130,7 @@ export default async function AdminOverviewPage() {
                         <div className="flex items-center gap-2.5">
                           <span className="tabular w-4 text-[12px] font-semibold text-text-faint">{i + 1}</span>
                           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand-dark">{initials(t.person.full_name)}</span>
-                          <span className="font-medium text-ink">{t.person.full_name}</span>
+                          <Link href={`/admin/salespeople/${t.person.id}`} className="font-medium text-ink hover:text-brand">{t.person.full_name}</Link>
                         </div>
                       </td>
                       <td className="tabular px-3 py-3 text-right">{t.callsWeek}</td>
@@ -137,7 +146,7 @@ export default async function AdminOverviewPage() {
           )}
         </Section>
 
-        <Section title="Recent activity" icon={ActivityIcon} bodyClassName="p-0 pb-1" testId="recent-activity">
+        <Section title="Recent activity" icon={ActivityIcon} action={<SectionLink href="/admin/activity">All activity</SectionLink>} bodyClassName="p-0 pb-1" testId="recent-activity">
           {recentActivity.length === 0 ? (
             <p className="px-5 pb-4 text-[13.5px] text-text-muted">Calls, notes and status changes from the team show up here.</p>
           ) : (

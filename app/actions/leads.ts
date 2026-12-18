@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { logAudit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin, errorMessage, isUuid } from "@/lib/auth/guards";
 import { normalizePhone } from "@/lib/format";
@@ -67,6 +68,10 @@ export interface ImportLeadsResult extends ActionResult {
 
 const MAX_IMPORT_ROWS = 5000;
 const PAGE = 1000;
+
+async function actor(): Promise<string> {
+  return (await requireAdmin()).userId;
+}
 
 async function guard(): Promise<ActionResult | null> {
   try {
@@ -170,6 +175,7 @@ export async function importLeadsAction(rows: ImportRow[], batchLabel: string): 
     if (error) return { success: false, error: `Imported ${i} before an error: ${error.message}` };
   }
 
+  await logAudit({ actorId: await actor(), action: "leads.import", summary: `Imported ${toInsert.length} leads${label ? ` (${label})` : ""}; skipped ${skipped} duplicates${blank ? ` and ${blank} blank rows` : ""}` });
   revalidatePath("/admin/leads");
   revalidatePath("/admin");
   return { success: true, imported: toInsert.length, skippedDuplicates: skipped, skippedBlank: blank };
@@ -193,6 +199,12 @@ export async function assignLeadsAction(businessIds: string[], salespersonId: st
   for (let i = 0; i < ids.length; i += 500) {
     const { error } = await admin.from("businesses").update({ assigned_to: salespersonId }).in("id", ids.slice(i, i + 500));
     if (error) return { success: false, error: error.message };
+  }
+  const { data: who } = salespersonId ? await admin.from("profiles").select("full_name").eq("id", salespersonId).maybeSingle() : { data: null };
+  if (ids.length === 1) {
+    await logAudit({ actorId: await actor(), action: "lead.assign", summary: salespersonId ? `Assigned to ${who?.full_name}` : "Unassigned", businessId: ids[0], salespersonId });
+  } else {
+    await logAudit({ actorId: await actor(), action: "leads.assign", summary: salespersonId ? `Assigned ${ids.length} leads to ${who?.full_name}` : `Unassigned ${ids.length} leads`, salespersonId });
   }
 
   revalidatePath("/admin/leads");
@@ -219,10 +231,103 @@ export async function deleteLeadsAction(businessIds: string[]): Promise<ActionRe
     return { success: false, error: `${n} of these ${n === 1 ? "has" : "have"} commission records, so ${n === 1 ? "it" : "they"} can't be deleted. Unselect ${n === 1 ? "it" : "them"}, or mark ${n === 1 ? "it" : "them"} Cancelled instead.` };
   }
 
+  const { data: gone } = await admin.from("businesses").select("business_name").in("id", ids).limit(3);
   const { error } = await admin.from("businesses").delete().in("id", ids);
   if (error) return { success: false, error: error.message };
+  await logAudit({ actorId: await actor(), action: "leads.delete", summary: ids.length === 1 ? `Deleted lead ${gone?.[0]?.business_name || ""}` : `Deleted ${ids.length} leads (${(gone || []).map((g) => g.business_name).join(", ")}${ids.length > 3 ? ", …" : ""})` });
 
   revalidatePath("/admin/leads");
   revalidatePath("/admin");
+  return { success: true };
+}
+
+export interface LeadDetailsInput {
+  business_name: string;
+  phone?: string;
+  website?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  industry?: string;
+  contact_name?: string;
+  priority?: string;
+  source?: string;
+  notes?: string;
+}
+
+function cleanDetails(input: LeadDetailsInput): { error?: string; row?: Record<string, unknown> } {
+  const name = clip(input.business_name, 200);
+  if (!name) return { error: "The business needs a name." };
+  const phone = clip(input.phone, 40);
+  const normalized = phone ? normalizePhone(phone) : "";
+  if (phone && normalized.length !== 10) return { error: "Enter a 10-digit US phone number, or leave it blank." };
+  const state = clip(input.state, 40);
+  const priority = (clip(input.priority, 10) || "normal").toLowerCase();
+  return {
+    row: {
+      business_name: name,
+      phone: normalized ? `+1${normalized}` : null,
+      normalized_phone: normalized || null,
+      website: clip(input.website, 300),
+      address: clip(input.address, 300),
+      city: clip(input.city, 120),
+      state,
+      timezone: timezoneForState(state),
+      industry: clip(input.industry, 120),
+      contact_name: clip(input.contact_name, 120),
+      priority: ["low", "normal", "high"].includes(priority) ? priority : "normal",
+      source: clip(input.source, 120),
+      notes: clip(input.notes, 4000),
+    },
+  };
+}
+
+/** Adds one lead by hand. Refused if a lead with the same phone already exists. */
+export async function createLeadAction(input: LeadDetailsInput & { assignTo?: string | null }): Promise<ActionResult & { id?: string }> {
+  const denied = await guard();
+  if (denied) return denied;
+  const { error: invalid, row } = cleanDetails(input);
+  if (invalid || !row) return { success: false, error: invalid };
+  const admin = createAdminClient();
+  if (row.normalized_phone) {
+    const { data: dup } = await admin.from("businesses").select("id, business_name").or(`normalized_phone.eq.${row.normalized_phone},phone.eq.${row.phone}`).limit(1).maybeSingle();
+    if (dup) return { success: false, error: `${dup.business_name} already has that phone number.` };
+  }
+  let assignedTo: string | null = null;
+  if (input.assignTo) {
+    if (!isUuid(input.assignTo)) return { success: false, error: "Pick a salesperson." };
+    const { data: person } = await admin.from("profiles").select("role, is_active").eq("id", input.assignTo).maybeSingle();
+    if (person?.role !== "salesperson" || !person.is_active) return { success: false, error: "That salesperson isn't active." };
+    assignedTo = input.assignTo;
+  }
+  const { data, error } = await admin.from("businesses").insert({ ...row, status: "new_lead", assigned_to: assignedTo, imported_batch: "Added by hand" }).select("id").single();
+  if (error || !data) return { success: false, error: error?.message || "Couldn't add the lead." };
+  await logAudit({ actorId: await actor(), action: "lead.create", summary: `Added lead ${row.business_name} by hand`, businessId: data.id, salespersonId: assignedTo });
+  revalidatePath("/admin/leads");
+  revalidatePath("/admin");
+  return { success: true, id: data.id };
+}
+
+/** Edits a lead's details (not its status or calls). */
+export async function updateLeadDetailsAction(id: string, input: LeadDetailsInput): Promise<ActionResult> {
+  const denied = await guard();
+  if (denied) return denied;
+  if (!isUuid(id)) return { success: false, error: "Lead not found." };
+  const { error: invalid, row } = cleanDetails(input);
+  if (invalid || !row) return { success: false, error: invalid };
+  const admin = createAdminClient();
+  const { data: before } = await admin.from("businesses").select("*").eq("id", id).maybeSingle();
+  if (!before) return { success: false, error: "Lead not found." };
+  if (row.normalized_phone && row.normalized_phone !== before.normalized_phone) {
+    const { data: dup } = await admin.from("businesses").select("id, business_name").or(`normalized_phone.eq.${row.normalized_phone},phone.eq.${row.phone}`).neq("id", id).limit(1).maybeSingle();
+    if (dup) return { success: false, error: `${dup.business_name} already has that phone number.` };
+  }
+  const { error } = await admin.from("businesses").update(row).eq("id", id);
+  if (error) return { success: false, error: error.message };
+  const LABELS: Record<string, string> = { business_name: "name", phone: "phone", website: "website", address: "address", city: "city", state: "state", industry: "type", contact_name: "contact", priority: "priority", source: "source", notes: "notes" };
+  const changed = Object.keys(LABELS).filter((k) => (before[k] ?? null) !== (row[k] ?? null)).map((k) => LABELS[k]);
+  if (changed.length) await logAudit({ actorId: await actor(), action: "lead.edit", summary: `Edited ${changed.join(", ")}`, businessId: id, details: Object.fromEntries(Object.keys(LABELS).filter((k) => (before[k] ?? null) !== (row[k] ?? null)).map((k) => [k, { from: before[k], to: row[k] }])) });
+  revalidatePath(`/admin/businesses/${id}`);
+  revalidatePath("/admin/leads");
   return { success: true };
 }

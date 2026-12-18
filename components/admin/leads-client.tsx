@@ -3,16 +3,19 @@ import { useState, useMemo, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Papa from "papaparse";
-import { Upload, Trash2, Clock, Search, FileSpreadsheet, X, ChevronLeft, ChevronRight, Users, Loader2, CheckCircle2 } from "lucide-react";
+import { Upload, Trash2, Clock, Search, FileSpreadsheet, X, ChevronLeft, ChevronRight, Users, Loader2, CheckCircle2, Plus, Download } from "lucide-react";
 import type { DbBusiness, DbProfile } from "@/lib/database/types";
 import { PIPELINE_LABELS } from "@/lib/database/types";
-import { importLeadsAction, assignLeadsAction, deleteLeadsAction, type ImportRow } from "@/app/actions/leads";
+import { importLeadsAction, assignLeadsAction, deleteLeadsAction, createLeadAction, type ImportRow, type LeadDetailsInput } from "@/app/actions/leads";
+import { LeadFields } from "@/components/admin/lead-admin-tools";
+import { toCsv, downloadCsv } from "@/lib/csv";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
 import { StatusBadge } from "@/components/leads/status-badge";
-import { formatPhone, displayUrl, hrefUrl } from "@/lib/format";
+import { formatPhone, displayUrl, hrefUrl, formatDate, officeToday } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export type LeadRow = DbBusiness & { slowLabel: string; slowNow: boolean };
@@ -146,6 +149,35 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
 
   const salespersonName = (id: string | null) => salespeople.find((s) => s.id === id)?.full_name;
 
+  // ---------- Add one lead ----------
+  const blankLead: LeadDetailsInput = { business_name: "", phone: "", website: "", address: "", city: "", state: "MI", industry: "Restaurant", contact_name: "", priority: "normal", source: "", notes: "" };
+  const [adding, setAdding] = useState(false);
+  const [newLead, setNewLead] = useState<LeadDetailsInput>(blankLead);
+  const [newAssign, setNewAssign] = useState("");
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addBusy, setAddBusy] = useState(false);
+  function addLead() {
+    setAddBusy(true);
+    setAddError(null);
+    startTransition(async () => {
+      const r = await createLeadAction({ ...newLead, assignTo: newAssign || null });
+      setAddBusy(false);
+      if (!r.success || !r.id) return setAddError(r.error || "Couldn't add the lead.");
+      toast.success(`${newLead.business_name} added`);
+      setAdding(false);
+      setNewLead(blankLead);
+      setNewAssign("");
+      router.push(`/admin/businesses/${r.id}`);
+    });
+  }
+
+  function exportCsv() {
+    downloadCsv(`havnline-leads-${officeToday()}.csv`, toCsv(
+      ["business_name", "phone", "website", "address", "city", "state", "industry", "status", "salesperson", "best_time_now", "slow_start", "slow_end", "slow_days", "call_attempts", "last_contacted", "next_followup", "priority", "source", "contact_name"],
+      filtered.map((b) => [b.business_name, formatPhone(b.phone), b.website, b.address, b.city, b.state, b.industry, PIPELINE_LABELS[b.status], salespersonName(b.assigned_to) || "", b.slowLabel, b.slow_start?.slice(0, 5), b.slow_end?.slice(0, 5), (b.slow_days || []).map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(","), b.call_attempts, b.last_contacted ? formatDate(b.last_contacted) : "", b.next_followup || "", b.priority, b.source, b.contact_name])
+    ));
+  }
+
   return (
     <div>
       {importMsg && (
@@ -175,7 +207,9 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
           <input type="checkbox" className="accent-[#16A34A]" checked={slowOnly} onChange={(e) => setFilter(setSlowOnly)(e.target.checked)} data-testid="slow-only" /> Slow right now
         </label>
         {filtersOn && <button onClick={() => { setSearch(""); setStatusFilter("all"); setSalespersonFilter("all"); setSlowOnly(false); setPage(0); }} className="text-[12.5px] font-medium text-text-muted hover:text-ink">Clear</button>}
-        <div className="ml-auto">
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button variant="outline" onClick={exportCsv} disabled={filtered.length === 0} data-testid="export-leads"><Download className="h-4 w-4" /> Export</Button>
+          <Button variant="outline" onClick={() => { setAdding(true); setAddError(null); }} data-testid="add-lead"><Plus className="h-4 w-4" /> Add lead</Button>
           <Button variant="brand" onClick={() => { setImportOpen(true); setParsed(null); }} data-testid="open-import"><Upload className="h-4 w-4" /> Import CSV</Button>
         </div>
       </div>
@@ -338,6 +372,26 @@ export function LeadsClient({ initialBusinesses, salespeople }: { initialBusines
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={adding} onOpenChange={(o) => !addBusy && setAdding(o)}>
+        <DialogContent className="max-w-xl">
+          <DialogTitle className="font-display text-[18px] font-semibold text-ink">Add a lead</DialogTitle>
+          <DialogDescription className="mt-1 text-[13px] text-text-muted">For one restaurant. To add many at once, use Import CSV.</DialogDescription>
+          <div className="mt-4"><LeadFields value={newLead} onChange={setNewLead} /></div>
+          <div className="mt-3">
+            <Label htmlFor="new-assign">Salesperson</Label>
+            <select id="new-assign" value={newAssign} onChange={(e) => setNewAssign(e.target.value)} className="mt-1.5 h-9 w-full rounded-lg border border-border bg-card px-3 text-[13.5px]">
+              <option value="">Nobody yet</option>
+              {salespeople.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+            </select>
+          </div>
+          {addError && <p className="mt-3 text-[12.5px] text-danger" role="alert">{addError}</p>}
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setAdding(false)} disabled={addBusy}>Cancel</Button>
+            <Button variant="brand" onClick={addLead} disabled={addBusy || !newLead.business_name.trim()} data-testid="save-new-lead">{addBusy ? "Adding…" : "Add lead"}</Button>
+          </div>
         </DialogContent>
       </Dialog>
 
