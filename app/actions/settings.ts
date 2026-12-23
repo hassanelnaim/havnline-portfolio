@@ -130,7 +130,7 @@ export async function testCallAction(to?: string): Promise<Result> {
   return r.ok ? { success: true } : { success: false, error: r.error };
 }
 
-export async function saveCallingRulesAction(input: { contactMinSeconds: number; fallbackPhone: string }): Promise<Result> {
+export async function saveCallingRulesAction(input: { contactMinSeconds: number; fallbackPhone: string; recordingNotice?: "required_states" | "always" }): Promise<Result> {
   const who = await admin();
   if (denied(who)) return who;
   const secs = Math.round(Number(input.contactMinSeconds));
@@ -140,6 +140,9 @@ export async function saveCallingRulesAction(input: { contactMinSeconds: number;
   const before = await getSettings();
   await saveSetting("contactMinSeconds", secs, who.userId);
   await saveSetting("fallbackPhone", fallback, who.userId);
+  const notice = input.recordingNotice === "always" ? "always" : "required_states";
+  await saveSetting("recordingNotice", notice, who.userId);
+  if (before.recordingNotice !== notice) await logAudit({ actorId: who.userId, action: "settings.notice", summary: notice === "always" ? "Recording notice now plays on every call" : "Recording notice now plays only in states that require it" });
   if (before.contactMinSeconds !== secs) await logAudit({ actorId: who.userId, action: "settings.rule", summary: `Verified calls now need ${secs} seconds (was ${before.contactMinSeconds})` });
   if ((before.fallbackPhone || null) !== fallback) await logAudit({ actorId: who.userId, action: "settings.fallback", summary: fallback ? `Backup phone set to ${formatPhone(fallback)}` : "Backup phone removed" });
   revalidateSettings();

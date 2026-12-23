@@ -143,3 +143,62 @@ export async function setSlowTimeAction(businessId: string, input: { start: stri
   revalidateAll(businessId);
   return { success: true };
 }
+
+export type CallOutcome = "interested" | "not_interested" | "call_back";
+
+/** "Thu, Dec 24" */
+function dayText(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}
+/** "3:00 PM" */
+function timeText(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * Logs how a call went, in one step: sets the status and the follow-up
+ * and writes one clear history entry.
+ *   interested:      → Interested, or → Demo when a demo date is given
+ *   not_interested:  → Not interested, follow-up cleared
+ *   call_back:       follow-up on the date, status unchanged
+ * "Interested" and "Not interested" mean they talked, so for a salesperson
+ * the database only allows them on a lead with a verified call.
+ */
+export async function logOutcomeAction(businessId: string, input: { outcome: CallOutcome; note?: string; date?: string; time?: string }): Promise<ActionResult> {
+  const { c, fail } = await start(businessId);
+  if (!c) return fail!;
+  const note = (input.note || "").trim().slice(0, MAX_NOTE);
+  const date = input.date && DATE.test(input.date) ? input.date : null;
+  const time = input.time && HHMM.test(input.time) ? input.time : null;
+  const withNote = (s: string) => (note ? `${s} ${note}` : s);
+
+  const { data: current } = await c.supabase.from("businesses").select("status").eq("id", businessId).maybeSingle();
+  if (!current) return { success: false, error: "Business not found, or it isn't assigned to you." };
+
+  if (input.outcome === "call_back") {
+    if (!date) return { success: false, error: "Pick the day to call them back." };
+    const err = await updateOne(c, businessId, { next_followup: date });
+    if (err) return { success: false, error: err };
+    await logActivity(c, businessId, "followup_scheduled", withNote(`Call back ${dayText(date)}.`));
+  } else if (input.outcome === "interested") {
+    // Interested with a date is a booked demo. Don't move a demo or trial backwards.
+    const later = ["demo", "trial"].includes(current.status);
+    const status = date ? "demo" : later ? current.status : "interested";
+    const patch: Record<string, unknown> = { status };
+    if (date) patch.next_followup = date;
+    const err = await updateOne(c, businessId, patch);
+    if (err) return { success: false, error: err };
+    const what = date ? `Status changed to demo. Demo booked for ${dayText(date)}${time ? ` at ${timeText(time)}` : ""}.` : status === current.status ? "Still interested." : "Status changed to interested.";
+    await logActivity(c, businessId, status === current.status && !date ? "note" : "status_change", withNote(what));
+  } else if (input.outcome === "not_interested") {
+    const err = await updateOne(c, businessId, { status: "not_interested", next_followup: null });
+    if (err) return { success: false, error: err };
+    await logActivity(c, businessId, "status_change", withNote("Status changed to not_interested."));
+  } else {
+    return { success: false, error: "Pick how the call went." };
+  }
+
+  revalidateAll(businessId);
+  return { success: true };
+}

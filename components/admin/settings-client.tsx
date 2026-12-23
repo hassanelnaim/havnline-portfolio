@@ -52,6 +52,7 @@ function CallingSection({ settings, health: initialHealth, envNumber, myPhone }:
   const [copied, setCopied] = useState(false);
   const [secs, setSecs] = useState(String(settings.contactMinSeconds));
   const [fallback, setFallback] = useState(settings.fallbackPhone ? formatPhone(settings.fallbackPhone) : "");
+  const [notice, setNotice] = useState<"required_states" | "always">(settings.recordingNotice);
   const [savingRules, setSavingRules] = useState(false);
 
   const team = settings.teamNumber;
@@ -126,7 +127,7 @@ function CallingSection({ settings, health: initialHealth, envNumber, myPhone }:
   function saveRules() {
     setSavingRules(true);
     startTransition(async () => {
-      const r = await saveCallingRulesAction({ contactMinSeconds: Number(secs), fallbackPhone: fallback });
+      const r = await saveCallingRulesAction({ contactMinSeconds: Number(secs), fallbackPhone: fallback, recordingNotice: notice });
       setSavingRules(false);
       if (r.success) { toast.success("Calling rules saved"); router.refresh(); }
       else toast.error(r.error || "Couldn't save.");
@@ -266,6 +267,21 @@ function CallingSection({ settings, health: initialHealth, envNumber, myPhone }:
             <p className="mt-1.5 text-[12px] text-text-faint">Rings when someone who isn&apos;t a lead calls the team number. Blank plays a short &quot;we&apos;ll call you back&quot; message.</p>
           </div>
         </div>
+        <fieldset className="mt-5" data-testid="recording-notice">
+          <legend className="text-[13px] font-medium text-text">Recording notice</legend>
+          <p className="mt-0.5 text-[12px] text-text-faint">Calls are recorded. A robot voice saying so the moment a restaurant answers makes the call sound like spam, so by default it only plays where the law requires everyone on the call to agree.</p>
+          <div className="mt-2 space-y-2">
+            <label className={cn("flex cursor-pointer items-start gap-2.5 rounded-xl border p-3", notice === "required_states" ? "border-brand bg-brand-50" : "border-border")}>
+              <input type="radio" name="notice" className="mt-0.5" checked={notice === "required_states"} onChange={() => setNotice("required_states")} />
+              <span><span className="block text-[13px] font-medium text-ink">Only in states that require it</span><span className="block text-[12px] text-text-muted">Michigan restaurants hear the salesperson the instant they pick up. Restaurants in all-party-consent states (CA, CT, DE, FL, IL, MD, MA, MT, NV, NH, PA, WA), or with no state on file, hear &quot;This call may be recorded&quot; first.</span></span>
+            </label>
+            <label className={cn("flex cursor-pointer items-start gap-2.5 rounded-xl border p-3", notice === "always" ? "border-brand bg-brand-50" : "border-border")}>
+              <input type="radio" name="notice" className="mt-0.5" checked={notice === "always"} onChange={() => setNotice("always")} />
+              <span><span className="block text-[13px] font-medium text-ink">On every call</span><span className="block text-[12px] text-text-muted">Every restaurant hears the notice before the salesperson is connected.</span></span>
+            </label>
+          </div>
+          <p className="mt-2 text-[11.5px] text-text-faint">This is a practical default, not legal advice. Check with a lawyer if you call outside Michigan a lot.</p>
+        </fieldset>
         <div className="mt-4"><Button variant="brand" size="sm" onClick={saveRules} disabled={savingRules} data-testid="save-calling-rules">Save</Button></div>
       </Section>
 

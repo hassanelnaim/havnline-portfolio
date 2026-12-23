@@ -18,7 +18,7 @@ function zoneName(tz: string): string {
 }
 
 /** The business's best time to call: when it's usually slow. Editable by the salesperson and the admin. */
-export function SlowTimeCard({ businessId, window, industry }: { businessId: string; window: SlowWindow; industry: string | null }) {
+export function SlowTimeCard({ businessId, window, industry, bare = false, onSaved }: { businessId: string; window: SlowWindow; industry: string | null; bare?: boolean; onSaved?: () => void }) {
   const router = useRouter();
   const toast = useToast();
   const [pending, startTransition] = useTransition();
@@ -38,6 +38,7 @@ export function SlowTimeCard({ businessId, window, industry }: { businessId: str
       }
       setEditing(false);
       toast.success(input ? "Best time to call saved" : "Back to the default time");
+      onSaved?.();
       router.refresh();
     });
   }
@@ -46,7 +47,7 @@ export function SlowTimeCard({ businessId, window, industry }: { businessId: str
   const local = !isHomeZone(window.timezone) ? ` (${zoneName(window.timezone)})` : "";
 
   return (
-    <Section title="Best time to call" icon={Clock} testId="slow-time-card">
+    <Wrap bare={bare}>
         {!editing ? (
           <>
             <div className="font-display text-[17px] font-semibold text-ink" data-testid="slow-window">
@@ -90,6 +91,11 @@ export function SlowTimeCard({ businessId, window, industry }: { businessId: str
             </div>
           </div>
         )}
-    </Section>
+    </Wrap>
   );
+}
+
+function Wrap({ bare, children }: { bare: boolean; children: React.ReactNode }) {
+  if (bare) return <div data-testid="slow-time-card">{children}</div>;
+  return <Section title="Best time to call" icon={Clock} testId="slow-time-card">{children}</Section>;
 }

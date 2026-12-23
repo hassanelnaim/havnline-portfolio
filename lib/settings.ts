@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { DEFAULT_RULES, type SlowRule } from "@/lib/slowTimes";
+import type { RecordingNoticeMode } from "@/lib/recordingNotice";
 
 /** The team's shared calling number, as stored by Settings → Calling. */
 export interface TeamNumber {
@@ -13,6 +14,8 @@ export interface AppSettings {
   teamNumber: TeamNumber | null;
   fallbackPhone: string | null;
   contactMinSeconds: number;
+  /** When restaurants hear "This call may be recorded": only in all-party-consent states, or always. */
+  recordingNotice: RecordingNoticeMode;
   defaultCommission: number;
   slowRules: SlowRule[];
 }
@@ -21,6 +24,7 @@ export const SETTING_DEFAULTS: AppSettings = {
   teamNumber: null,
   fallbackPhone: null,
   contactMinSeconds: 30,
+  recordingNotice: "required_states",
   defaultCommission: 150,
   slowRules: DEFAULT_RULES,
 };
@@ -29,6 +33,7 @@ const KEYS: Record<keyof AppSettings, string> = {
   teamNumber: "team_number",
   fallbackPhone: "fallback_phone",
   contactMinSeconds: "contact_min_seconds",
+  recordingNotice: "recording_notice",
   defaultCommission: "default_commission",
   slowRules: "slow_rules",
 };
@@ -44,6 +49,8 @@ export async function getSettings(): Promise<AppSettings> {
   if (typeof fb === "string" && fb) out.fallbackPhone = fb;
   const cs = Number(byKey.get(KEYS.contactMinSeconds));
   if (Number.isFinite(cs) && cs >= 5 && cs <= 600) out.contactMinSeconds = Math.round(cs);
+  const rn = byKey.get(KEYS.recordingNotice);
+  if (rn === "always" || rn === "required_states") out.recordingNotice = rn;
   const dc = Number(byKey.get(KEYS.defaultCommission));
   if (Number.isFinite(dc) && dc >= 0) out.defaultCommission = dc;
   const sr = byKey.get(KEYS.slowRules);
